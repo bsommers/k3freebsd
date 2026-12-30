@@ -2,6 +2,8 @@
 # scripts/verify.sh — Layered local verification gate for k3freebsd
 set -euo pipefail
 
+export PATH="${HOME}/.local/go/bin:/usr/local/go/bin:${HOME}/go/bin:${PATH}"
+
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
