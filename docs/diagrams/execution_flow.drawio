@@ -1,0 +1,110 @@
+<mxfile host="Electron" version="21.6.8" type="device">
+  <diagram id="k3freebsd-exec-flow" name="k3freebsd Execution Flows">
+    <mxGraphModel dx="1400" dy="860" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1400" pageHeight="860" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <!-- Swimlane 1: Pod Lifecycle -->
+        <mxCell id="lane-pod" value="Flow 1: Pod Scheduling, VNET Attach &amp; ocijail Spawn" style="swimlane;startSize=28;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="20" y="20" width="1360" height="190" as="geometry" />
+        </mxCell>
+        <mxCell id="f1-a" value="1. kube-apiserver / Scheduler&#xa;Binds Pod to FreeBSD Node" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="lane-pod">
+          <mxGeometry x="25" y="55" width="180" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="f1-b" value="2. pkg/vk.CreatePod&#xa;TranslatePod + Resolve&#xa;CM/Secret/PVC/PullSecrets" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="lane-pod">
+          <mxGeometry x="245" y="55" width="195" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="f1-c" value="3. pkg/oci + pkg/storage&#xa;Pull Multi-Arch Image&#xa;ZFS ChainID @ro -> clone + refquota" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="lane-pod">
+          <mxGeometry x="480" y="55" width="215" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="f1-d" value="4. pkg/ocijail&#xa;Build config.json (vnet=new)&#xa;ocijail create [--console-socket]" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="lane-pod">
+          <mxGeometry x="735" y="55" width="205" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="f1-e" value="5. pkg/netbsd.SetupPodNetwork&#xa;IPAM + epair + k3fbsd0&#xa;jexec eth0 + default route" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="lane-pod">
+          <mxGeometry x="980" y="55" width="190" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="f1-f" value="6. rctl -a &amp; ocijail start&#xa;Emit PodRunning + PodIP" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;" vertex="1" parent="lane-pod">
+          <mxGeometry x="1205" y="55" width="135" height="90" as="geometry" />
+        </mxCell>
+
+        <!-- Swimlane 2: Streaming & Metrics -->
+        <mxCell id="lane-stream" value="Flow 2: Kubelet HTTPS (:10250) Streaming &amp; Telemetry" style="swimlane;startSize=28;fillColor=#dae8fc;strokeColor=#6c8ebf;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="20" y="230" width="1360" height="190" as="geometry" />
+        </mxCell>
+        <mxCell id="f2-a" value="kubectl / k9s Request&#xa;logs · exec -it · port-forward · top" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="lane-stream">
+          <mxGeometry x="30" y="55" width="230" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="f2-b" value="kube-apiserver (:6444) /&#xa;metrics-server (:10251)&#xa;Front-Proxy / Kubelet Client TLS" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="lane-stream">
+          <mxGeometry x="330" y="55" width="250" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="f2-c" value="pkg/vk.Provider.NewMux (:10250)&#xa;/containerLogs · /exec · /attach&#xa;/portForward · /stats/summary" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;" vertex="1" parent="lane-stream">
+          <mxGeometry x="650" y="55" width="280" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="f2-d" value="Runtime Execution&#xa;ocijail exec (/tmp/k3f-*.sock PTY)&#xa;DialPodPort (PodIP:port)&#xa;rctl -u + zfs get referenced" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="lane-stream">
+          <mxGeometry x="1000" y="55" width="320" height="90" as="geometry" />
+        </mxCell>
+
+        <!-- Swimlane 3: Service, DNS & Teardown -->
+        <mxCell id="lane-sync" value="Flow 3: 2s Service/DNS Reconciliation &amp; 6-Step Panic-Safe VNET Teardown (ADR-03)" style="swimlane;startSize=28;fillColor=#ffe6cc;strokeColor=#d79b00;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="20" y="440" width="1360" height="390" as="geometry" />
+        </mxCell>
+        <mxCell id="f3-a" value="ReconcileServicesAndDNSOnce&#xa;(2s Ticker in pkg/wiring)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;" vertex="1" parent="lane-sync">
+          <mxGeometry x="30" y="55" width="250" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="f3-b" value="pkg/dns.Resolver.UpdateRecords&#xa;.svc.&lt;domain&gt; · Headless · PTR" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="lane-sync">
+          <mxGeometry x="360" y="55" width="280" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="f3-c" value="pkg/netbsd/vnet.SyncLoopbackVIPs&#xa;Bind ClusterIP/32 onto k3lo0" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="lane-sync">
+          <mxGeometry x="710" y="55" width="280" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="f3-d" value="pkg/netbsd/pf.RenderServiceRules&#xa;pfctl -nf - &amp;&amp; pfctl -a k3freebsd/services" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="lane-sync">
+          <mxGeometry x="1040" y="55" width="280" height="90" as="geometry" />
+        </mxCell>
+
+        <mxCell id="td-1" value="1. ocijail kill KILL&#xa;(reverse order)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="lane-sync">
+          <mxGeometry x="30" y="230" width="180" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="td-2" value="2. TeardownPodNetwork&#xa;Destroy veth_X epair&#xa;+ IPAM Release" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontStyle=1;" vertex="1" parent="lane-sync">
+          <mxGeometry x="250" y="230" width="200" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="td-3" value="3. ocijail delete --force&#xa;(destroy jail + unmount)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="lane-sync">
+          <mxGeometry x="490" y="230" width="190" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="td-4" value="4. rctl -r jail:&lt;id&gt;:" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="lane-sync">
+          <mxGeometry x="720" y="230" width="160" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="td-5" value="5. DestroyRootfs&#xa;zfs unmount -f&#xa;+ zfs destroy -rf" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="lane-sync">
+          <mxGeometry x="920" y="230" width="190" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="td-6" value="6. os.RemoveAll(podDir)&#xa;(Zero residual leaks)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;" vertex="1" parent="lane-sync">
+          <mxGeometry x="1150" y="230" width="170" height="90" as="geometry" />
+        </mxCell>
+
+        <!-- Edges Flow 1 -->
+        <mxCell id="fe1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;" edge="1" parent="lane-pod" source="f1-a" target="f1-b"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="fe2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;" edge="1" parent="lane-pod" source="f1-b" target="f1-c"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="fe3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;" edge="1" parent="lane-pod" source="f1-c" target="f1-d"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="fe4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;" edge="1" parent="lane-pod" source="f1-d" target="f1-e"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="fe5" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;" edge="1" parent="lane-pod" source="f1-e" target="f1-f"><mxGeometry relative="1" as="geometry" /></mxCell>
+
+        <!-- Edges Flow 2 -->
+        <mxCell id="fe6" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;" edge="1" parent="lane-stream" source="f2-a" target="f2-b"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="fe7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;" edge="1" parent="lane-stream" source="f2-b" target="f2-c"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="fe8" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;" edge="1" parent="lane-stream" source="f2-c" target="f2-d"><mxGeometry relative="1" as="geometry" /></mxCell>
+
+        <!-- Edges Flow 3 -->
+        <mxCell id="fe9" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;" edge="1" parent="lane-sync" source="f3-a" target="f3-b"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="fe10" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;" edge="1" parent="lane-sync" source="f3-b" target="f3-c"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="fe11" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;" edge="1" parent="lane-sync" source="f3-c" target="f3-d"><mxGeometry relative="1" as="geometry" /></mxCell>
+
+        <!-- Edges Teardown -->
+        <mxCell id="te1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;" edge="1" parent="lane-sync" source="td-1" target="td-2"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="te2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;" edge="1" parent="lane-sync" source="td-2" target="td-3"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="te3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;" edge="1" parent="lane-sync" source="td-3" target="td-4"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="te4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;" edge="1" parent="lane-sync" source="td-4" target="td-5"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="te5" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;" edge="1" parent="lane-sync" source="td-5" target="td-6"><mxGeometry relative="1" as="geometry" /></mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

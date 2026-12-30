@@ -1,0 +1,128 @@
+<mxfile host="Electron" version="21.6.8" type="device">
+  <diagram id="k3freebsd-arch" name="k3freebsd System Architecture">
+    <mxGraphModel dx="1400" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1400" pageHeight="920" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <!-- Swimlane 1: Clients -->
+        <mxCell id="lane-clients" value="External Kubernetes Clients" style="swimlane;startSize=28;fillColor=#dae8fc;strokeColor=#6c8ebf;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="20" y="20" width="1360" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="n-kubectl" value="kubectl / Helm&#xa;(API + SPDY/WS)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="lane-clients">
+          <mxGeometry x="240" y="42" width="220" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="n-k9s" value="k9s TUI&#xa;(Informers · Logs · Exec · PF · Top)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="lane-clients">
+          <mxGeometry x="860" y="42" width="260" height="60" as="geometry" />
+        </mxCell>
+
+        <!-- Swimlane 2: Control Plane & Virtual-Kubelet -->
+        <mxCell id="lane-cp" value="k3freebsd Server, Control Plane &amp; Node Controllers (cmd/k3freebsd, pkg/executor, pkg/vk)" style="swimlane;startSize=28;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="20" y="160" width="1360" height="240" as="geometry" />
+        </mxCell>
+        <mxCell id="n-cli" value="cmd/k3freebsd&#xa;server | status | doctor | hook&#xa;(pkg/config, pkg/certs PKI, flock)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="lane-cp">
+          <mxGeometry x="30" y="45" width="220" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="n-apiserver" value="kube-apiserver (:6444)&#xa;Node,RBAC + NodeRestriction&#xa;+ Front-Proxy Auth" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;" vertex="1" parent="lane-cp">
+          <mxGeometry x="310" y="45" width="240" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="n-kine" value="kine (:2379)&#xa;SQLite WAL (db/state.db)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontStyle=1;" vertex="1" parent="lane-cp">
+          <mxGeometry x="30" y="145" width="220" height="75" as="geometry" />
+        </mxCell>
+        <mxCell id="n-cm-sched" value="kube-controller-manager (:10257)&#xa;kube-scheduler (:10259)&#xa;metrics-server (:10251)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="lane-cp">
+          <mxGeometry x="310" y="145" width="240" height="75" as="geometry" />
+        </mxCell>
+        <mxCell id="n-vk" value="pkg/vk.Provider (:10250 TLS)&#xa;NodeController · PodController&#xa;/containerLogs · /exec · /attach&#xa;/portForward · /stats/summary" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;" vertex="1" parent="lane-cp">
+          <mxGeometry x="620" y="45" width="290" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="n-pvc" value="pkg/provisioner.Controller&#xa;StorageClass: zfs-local&#xa;(k3freebsd.io/zfs-local)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="lane-cp">
+          <mxGeometry x="960" y="45" width="350" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="n-dns" value="pkg/dns.Resolver (&lt;ClusterDNS&gt;:53 UDP)&#xa;.svc.cluster.local · .pod · .in-addr.arpa" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="lane-cp">
+          <mxGeometry x="960" y="145" width="350" height="75" as="geometry" />
+        </mxCell>
+
+        <!-- Swimlane 3: Runtime & Storage -->
+        <mxCell id="lane-rt" value="Runtime &amp; Storage Subsystems (pkg/runtime, pkg/oci, pkg/storage, pkg/ocijail, pkg/rctl)" style="swimlane;startSize=28;fillColor=#ffe6cc;strokeColor=#d79b00;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="20" y="420" width="1360" height="210" as="geometry" />
+        </mxCell>
+        <mxCell id="n-rt" value="pkg/runtime.Backend&#xa;contracts.RuntimeBackend&#xa;CreatePod · DeletePod (6-step) · Exec · Logs" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;" vertex="1" parent="lane-rt">
+          <mxGeometry x="40" y="55" width="280" height="95" as="geometry" />
+        </mxCell>
+        <mxCell id="n-oci" value="pkg/oci&#xa;RegistryPuller (multi-arch)&#xa;ApplyLayerTar (whiteout &amp; escape guards)&#xa;ChainID calculation" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="lane-rt">
+          <mxGeometry x="360" y="55" width="270" height="95" as="geometry" />
+        </mxCell>
+        <mxCell id="n-zfs" value="pkg/storage&#xa;ZFSSnapshotter (@ro + clone + refquota)&#xa;Sparse zpool.img (16 GiB) / UFSSnapshotter&#xa;contracts.VolumeManager" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontStyle=1;" vertex="1" parent="lane-rt">
+          <mxGeometry x="670" y="55" width="320" height="95" as="geometry" />
+        </mxCell>
+        <mxCell id="n-ocijail" value="pkg/ocijail &amp; pkg/rctl&#xa;config.json (vnet=new, nullfs, devfs)&#xa;/tmp/k3f-*.sock SCM_RIGHTS PTY&#xa;rctl: pcpu · memoryuse · maxproc" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="lane-rt">
+          <mxGeometry x="1030" y="55" width="290" height="95" as="geometry" />
+        </mxCell>
+
+        <!-- Swimlane 4: FreeBSD Kernel & Network -->
+        <mxCell id="lane-net" value="FreeBSD 14.3/15.x Kernel &amp; VNET Network Engine (pkg/netbsd/*, pkg/execseam)" style="swimlane;startSize=28;fillColor=#e1d5e7;strokeColor=#9673a6;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="20" y="650" width="1360" height="230" as="geometry" />
+        </mxCell>
+        <mxCell id="n-ipam" value="pkg/netbsd/ipam&#xa;Atomic 10.42.0.0/24 IPAM&#xa;(state/ipam.json)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="lane-net">
+          <mxGeometry x="40" y="50" width="240" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="n-vnet" value="pkg/netbsd/vnet&#xa;k3fbsd0 bridge + epair (veth_X &lt;-&gt; eth0)&#xa;k3lo0 cloned loopback (ClusterIP/32 VIPs)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontStyle=1;" vertex="1" parent="lane-net">
+          <mxGeometry x="330" y="50" width="320" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="n-pf" value="pkg/netbsd/pf&#xa;k3freebsd/base (Hairpin + k3lo0 + Egress NAT)&#xa;k3freebsd/services (Pure rdr + pass, NodePort)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontStyle=1;" vertex="1" parent="lane-net">
+          <mxGeometry x="700" y="50" width="340" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="n-jail" value="FreeBSD VNET Jails&#xa;jail(2) + VNET + ZFS + rctl(8)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="lane-net">
+          <mxGeometry x="1080" y="50" width="240" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="n-seam" value="pkg/execseam.Runner (OSRunner / FakeRunner) — Zero direct os/exec in kernel subsystem packages" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="lane-net">
+          <mxGeometry x="40" y="150" width="1280" height="50" as="geometry" />
+        </mxCell>
+
+        <!-- Orthogonal Connectors -->
+        <mxCell id="e1" value="HTTPS :6444" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;" edge="1" parent="1" source="n-kubectl" target="n-apiserver">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e2" value="API / Streams / Metrics" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;" edge="1" parent="1" source="n-k9s" target="n-apiserver">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3" value="SQLite WAL" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;" edge="1" parent="1" source="n-apiserver" target="n-kine">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e4" value="Watch / Inform" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;" edge="1" parent="1" source="n-apiserver" target="n-cm-sched">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e5" value="TLS :10250" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;" edge="1" parent="1" source="n-apiserver" target="n-vk">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e6" value="RuntimeBackend" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;" edge="1" parent="1" source="n-vk" target="n-rt">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e7" value="VolumeManager" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;" edge="1" parent="1" source="n-pvc" target="n-zfs">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e8" value="Pull" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;" edge="1" parent="1" source="n-rt" target="n-oci">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e9" value="Layers / Rootfs" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;" edge="1" parent="1" source="n-oci" target="n-zfs">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e10" value="Spawn / Limits" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;" edge="1" parent="1" source="n-zfs" target="n-ocijail">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e11" value="NetworkBackend" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;" edge="1" parent="1" source="n-rt" target="n-vnet">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e12" value="Allocate IP" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;" edge="1" parent="1" source="n-vnet" target="n-ipam">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e13" value="VIPs + Rules" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;" edge="1" parent="1" source="n-vnet" target="n-pf">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e14" value="epair + jail" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;" edge="1" parent="1" source="n-ocijail" target="n-jail">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

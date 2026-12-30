@@ -1,0 +1,56 @@
+flowchart TD
+    subgraph Clients["External Clients"]
+        KUBECTL["kubectl / Helm"]
+        K9S["k9s TUI"]
+    end
+
+    subgraph ControlPlane["k3freebsd Server & Supervised Control Plane"]
+        CLI["cmd/k3freebsd (server / status / doctor / hook)"]
+        PKI["pkg/certs (Cluster CA · Front-Proxy CA · tokens.csv)"]
+        KINE["kine (:2379) -> SQLite WAL (db/state.db)"]
+        API["kube-apiserver (:6444) Node,RBAC + NodeRestriction"]
+        CM["kube-controller-manager (:10257)"]
+        SCHED["kube-scheduler (:10259)"]
+        METRICS["metrics-server (:10251)"]
+    end
+
+    subgraph NodeAgent["Node Agent & Controllers (pkg/wiring)"]
+        VK["pkg/vk.Provider (:10250 HTTPS Mux)<br/>/containerLogs · /exec · /attach · /portForward · /stats/summary"]
+        PVC["pkg/provisioner.Controller<br/>StorageClass: zfs-local (k3freebsd.io/zfs-local)"]
+        DNS["pkg/dns.Resolver (:53 UDP)<br/>.svc.cluster.local · .pod · PTR"]
+    end
+
+    subgraph RuntimeStorage["Runtime & Storage Engine"]
+        RT["pkg/runtime.Backend"]
+        OCI["pkg/oci (RegistryPuller · ApplyLayerTar · ChainID)"]
+        SNAP["pkg/storage (ZFSSnapshotter @ro+clone+refquota / UFSSnapshotter)"]
+        OCIJAIL["pkg/ocijail (Bundle config.json · SCM_RIGHTS /tmp/k3f-*.sock)"]
+        RCTL["pkg/rctl.Manager (pcpu · memoryuse · maxproc)"]
+    end
+
+    subgraph NetworkKernel["FreeBSD Kernel & Network Engine (pkg/netbsd)"]
+        IPAM["pkg/netbsd/ipam (Atomic 10.42.0.0/24 ipam.json)"]
+        VNET["pkg/netbsd/vnet (k3fbsd0 bridge · epair · k3lo0 VIPs)"]
+        PF["pkg/netbsd/pf (k3freebsd/base · k3freebsd/services anchors)"]
+    end
+
+    KUBECTL <-->|"HTTPS + SPDY/WS"| API
+    K9S <-->|"HTTPS + Metrics + Streams"| API
+    CLI --> PKI
+    CLI --> KINE --> API
+    API <--> CM
+    API <--> SCHED
+    API <-->|"v1beta1.metrics.k8s.io"| METRICS
+    METRICS -->|"/stats/summary"| VK
+    API <-->|"TLS :10250"| VK
+    API <-->|"PVCs / PVs"| PVC
+    VK -->|"contracts.RuntimeBackend"| RT
+    PVC -->|"contracts.VolumeManager"| SNAP
+    RT --> OCI --> SNAP
+    RT --> OCIJAIL
+    RT --> RCTL
+    RT -->|"contracts.NetworkBackend"| VNET
+    VNET --> IPAM
+    VNET --> PF
+    API -->|"Services / EndpointSlices"| DNS
+    API -->|"Services / EndpointSlices"| PF

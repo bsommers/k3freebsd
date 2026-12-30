@@ -1,0 +1,83 @@
+<mxfile host="Electron" version="21.6.8" type="device">
+  <diagram id="k3freebsd-storage-net" name="ZFS ChainID Storage &amp; FreeBSD pf/VNET">
+    <mxGraphModel dx="1400" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1400" pageHeight="900" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+
+        <!-- Swimlane Left: Storage -->
+        <mxCell id="lane-storage" value="ZFS ChainID CoW Layer &amp; Local PVC Hierarchy (pkg/storage, pkg/provisioner)" style="swimlane;startSize=28;fillColor=#ffe6cc;strokeColor=#d79b00;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="20" y="20" width="660" height="840" as="geometry" />
+        </mxCell>
+        <mxCell id="s-pool" value="zpool (existing OR auto-created sparse 16 GiB zpool.img)&#xa;Root Dataset: k3pool/k3freebsd -&gt; &lt;data-dir&gt;/zfs" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontStyle=1;" vertex="1" parent="lane-storage">
+          <mxGeometry x="40" y="55" width="580" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="s-l0" value="layers/&lt;chainID_L0&gt;@ro&#xa;(zfs create + ApplyLayerTar + zfs snapshot)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="lane-storage">
+          <mxGeometry x="40" y="170" width="280" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="s-l1" value="layers/&lt;chainID_L1&gt;@ro&#xa;(zfs clone L0@ro + ApplyLayerTar + @ro)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="lane-storage">
+          <mxGeometry x="40" y="280" width="280" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="s-ctr" value="containers/&lt;ctrID&gt; (zfs clone L1@ro)&#xa;mountpoint=&lt;data-dir&gt;/zfs/containers/&lt;ctrID&gt;/root&#xa;refquota=&lt;ephemeral-storage limit&gt;" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontStyle=1;" vertex="1" parent="lane-storage">
+          <mxGeometry x="40" y="400" width="280" height="95" as="geometry" />
+        </mxCell>
+        <mxCell id="s-mnts" value="Jail Mounts (ocijail config.json)&#xa;devfs (ruleset=4) · fdescfs (/dev/fd) · tmpfs (/tmp)&#xa;nullfs -o ro (ConfigMap / Secret / DownwardAPI)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="lane-storage">
+          <mxGeometry x="40" y="540" width="280" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="s-pvc" value="pvcs/&lt;pvcUID&gt;&#xa;zfs create -o refquota=&lt;capBytes&gt;&#xa;Bound to PV pvc-&lt;pvcUID&gt; (NodeAffinity)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontStyle=1;" vertex="1" parent="lane-storage">
+          <mxGeometry x="360" y="170" width="260" height="110" as="geometry" />
+        </mxCell>
+        <mxCell id="s-ufs" value="UFSSnapshotter Fallback&#xa;(--storage-driver=ufs or ZFS absent)&#xa;&lt;data-dir&gt;/ufs/{layers,containers,pvcs}" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="lane-storage">
+          <mxGeometry x="360" y="400" width="260" height="95" as="geometry" />
+        </mxCell>
+        <mxCell id="s-kine" value="Control Plane State&#xa;&lt;data-dir&gt;/db/state.db (kine SQLite WAL)&#xa;&lt;data-dir&gt;/net/ipam.json (atomic rename)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;" vertex="1" parent="lane-storage">
+          <mxGeometry x="40" y="680" width="580" height="80" as="geometry" />
+        </mxCell>
+
+        <!-- Swimlane Right: Networking -->
+        <mxCell id="lane-network" value="FreeBSD VNET, k3lo0 &amp; pf Packet Paths (pkg/netbsd/*)" style="swimlane;startSize=28;fillColor=#e1d5e7;strokeColor=#9673a6;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="700" y="20" width="680" height="840" as="geometry" />
+        </mxCell>
+        <mxCell id="n-sysctl" value="Kernel Tunables&#xa;ip.forwarding=1 · pfil_member=1 · pfil_bridge=0 · pf.filter_local=1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="lane-network">
+          <mxGeometry x="40" y="55" width="600" height="55" as="geometry" />
+        </mxCell>
+        <mxCell id="n-podA" value="Client Pod Jail A&#xa;VNET eth0: 10.42.0.10/24&#xa;gw: 10.42.0.1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="lane-network">
+          <mxGeometry x="40" y="150" width="220" height="85" as="geometry" />
+        </mxCell>
+        <mxCell id="n-podB" value="Backend Pod Jail B&#xa;VNET eth0: 10.42.0.11/24&#xa;TargetPort: TP" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="lane-network">
+          <mxGeometry x="420" y="150" width="220" height="85" as="geometry" />
+        </mxCell>
+        <mxCell id="n-bridge" value="k3fbsd0 Bridge (10.42.0.1/24)&#xa;Members: veth_&lt;uidA&gt; · veth_&lt;uidB&gt;&#xa;Hairpin NAT: nat on k3fbsd0 from 10.42.0.0/24 to 10.42.0.0/24 -&gt; (k3fbsd0)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;fontStyle=1;" vertex="1" parent="lane-network">
+          <mxGeometry x="40" y="290" width="600" height="85" as="geometry" />
+        </mxCell>
+        <mxCell id="n-k3lo0" value="k3lo0 Cloned Loopback (ADR-01)&#xa;Active ClusterIP/32 VIPs + ClusterDNS&#xa;(Unaffected by `set skip on lo0`; forces Host-&gt;VIP into PF_IN)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontStyle=1;" vertex="1" parent="lane-network">
+          <mxGeometry x="40" y="430" width="320" height="95" as="geometry" />
+        </mxCell>
+        <mxCell id="n-host" value="Host Process / External Client&#xa;(apiserver -&gt; metrics-server VIP&#xa;or External -&gt; NodeIP:NodePort)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="lane-network">
+          <mxGeometry x="400" y="430" width="240" height="95" as="geometry" />
+        </mxCell>
+        <mxCell id="n-pf-trans" value="pf Translation Anchors (k3freebsd/base, k3freebsd/services)&#xa;Pure `rdr` (no `rdr pass`, ADR-02) round-robin [sticky-address]&#xa;nat on k3fbsd0 from (k3lo0) to ClusterPodCIDR -&gt; (k3fbsd0)&#xa;nat on ExtIF from NodePodCIDR to !{PodCIDR, SvcCIDR} -&gt; (ExtIF)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;" vertex="1" parent="lane-network">
+          <mxGeometry x="40" y="570" width="600" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="n-pf-filter" value="pf Filter Anchors (anchor &quot;k3freebsd/*&quot;)&#xa;pass quick on k3lo0 · pass on k3fbsd0 · explicit pass to Backend EP:TP&#xa;(M2 ready: per-epair NetworkPolicy in/out on veth_X)" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;" vertex="1" parent="lane-network">
+          <mxGeometry x="40" y="700" width="600" height="85" as="geometry" />
+        </mxCell>
+
+        <!-- Storage Edges -->
+        <mxCell id="se1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;" edge="1" parent="lane-storage" source="s-pool" target="s-l0"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="se2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;" edge="1" parent="lane-storage" source="s-l0" target="s-l1"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="se3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;" edge="1" parent="lane-storage" source="s-l1" target="s-ctr"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="se4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;" edge="1" parent="lane-storage" source="s-ctr" target="s-mnts"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="se5" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;" edge="1" parent="lane-storage" source="s-pool" target="s-pvc"><mxGeometry relative="1" as="geometry" /></mxCell>
+
+        <!-- Network Edges -->
+        <mxCell id="ne1" value="epairA" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;" edge="1" parent="lane-network" source="n-podA" target="n-bridge"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ne2" value="epairB" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;" edge="1" parent="lane-network" source="n-bridge" target="n-podB"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ne3" value="dst=ClusterIP" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;" edge="1" parent="lane-network" source="n-host" target="n-k3lo0"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ne4" value="PF_IN" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;" edge="1" parent="lane-network" source="n-k3lo0" target="n-pf-trans"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ne5" value="NodePort" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;" edge="1" parent="lane-network" source="n-host" target="n-pf-trans"><mxGeometry relative="1" as="geometry" /></mxCell>
+        <mxCell id="ne6" value="Post-RDR" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;" edge="1" parent="lane-network" source="n-pf-trans" target="n-pf-filter"><mxGeometry relative="1" as="geometry" /></mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

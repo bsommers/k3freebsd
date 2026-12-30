@@ -1,39 +1,46 @@
 # Checkpoint — `k3freebsd`
 
-**Updated:** 2026-12-29T22:22:00-05:00
+**Updated:** 2026-12-29T23:00:00-05:00
 
 ## Goal & User Decisions (Verbatim)
 - `"Go with Option A. Let's write a detailed plan and research as needed first. write plans that can run in parallel. mark first major milestone (working alpha or MVP?). go"`
-- `"- we have a VM and tools locally to run FreeBSD VM on monster and om1 (~src , listed in registry, in MCP servers on monster)"`
-- `"Execute Wave 0 and launch Wave 1 parallel tracks from docs/CHECKPOINT.md\" (and confirm whether VM boot on monster and/or om1 is authorized for the M1 Alpha gate)."`
+- `"Execute Wave 0 and launch Wave 1 parallel tracks from docs/CHECKPOINT.md"`
+- `"VM authorization decision = yes; andrun the M1 gate"`
+- `"use the best model for the job and to conserve token and weekly usage limits"`
+- `"make public remote k3freebsd ; git commit and push ; do /documenation purpose, system architecture, developer guides, ai agent guides, user documentation"`
 
-## Completed Work (Wave 0 + Wave 1 Tracks A, B, C, D + M1 Wiring — 100% GREEN)
-1. **Wave 0 (`Task 0.1`):** Initialized `main` branch, `go.mod` (`go 1.26.0`), `pkg/execseam`, `pkg/contracts`, `scripts/verify.sh`.
-2. **Wave 1 Parallel Tracks (Executed Concurrently Across 4 Isolated `git worktree` Branches & Merged Into `main`):**
-   - **Track A (`cmd/k3freebsd`, `pkg/{config,certs,executor,dns,addons,doctor}`):** Pure-Go ECDSA/RSA PKI & kubeconfigs, workdir flock + process-group `Supervisor` (`kine`, `kube-apiserver`, `kube-controller-manager`, `kube-scheduler`), authoritative `kube-dns` (`A`/`AAAA`/`SRV`/`PTR`), idempotent bootstrap manifest reconciler, `doctor`, and CLI (`server`, `status`, `doctor`, `hook net-setup`).
-   - **Track B (`pkg/{oci,storage,rctl,ocijail,runtime}`):** `go-containerregistry` multi-arch puller + whiteout/traversal-hardened tar extractor, ZFS `ChainID` `@ro` snapshotter (`refquota`, sparse file-zpool auto-bootstrap, UFS fallback), `rctl(8)` CPU/RAM/proc limiter & stats parser, `ocijail` bundle generator (`org.freebsd.jail.vnet="new"`, `SUNPATHLEN`-safe `/tmp/k3f-*.sock` PTY `SCM_RIGHTS`), and 6-step panic-safe VNET teardown.
-   - **Track C (`pkg/netbsd/{ipam,vnet,pf}` + `engine.go`):** Persistent crash-safe `/24` Pod IPAM, `k3fbsd0` bridge + `k3lo0` host-VIP loopback clone (`ADR-01`) + VNET `epair` lifecycle, and non-clobber `/etc/pf.conf` anchor delegation + pure `rdr` (no `pass`, `ADR-02`), hairpin NAT, NodePort, and `pfctl -nf` validation.
-   - **Track D + `Task D3` M1 Integration (`pkg/{vk,provisioner,wiring}`, `e2e/alpha`, `scripts/{vm-alpha-e2e.sh,build-payload-freebsd.sh}`):** `virtual-kubelet v1.14.1` provider + HTTPS streaming mux (`/containerLogs`, `/exec`, `/attach`, `/portForward`, `/stats/summary` `stats/v1alpha1` for `metrics-server` & `k9s`), dynamic `k3freebsd.io/zfs-local` PVC provisioner, full `StartAlphaNodeStack` + `ReconcileServicesAndDNSOnce` wiring into `cmd/k3freebsd`, and cross-OS FreeBSD E2E runner.
-3. **Verification Gate Output (`./scripts/verify.sh full`):**
-   - `gofmt` + `go vet ./...`: PASS
-   - `CGO_ENABLED=0` cross-builds (`freebsd/amd64`, `freebsd/arm64`, `linux/amd64`): PASS (`dist/freebsd-amd64/k3freebsd` and `dist/freebsd-arm64/k3freebsd` statically linked FreeBSD ELF binaries verified)
-   - `go test -race -count=1 -coverprofile=coverage.out ./...`: **22/22 packages PASS**, **`80.6%` total statement coverage**
+## Completed Work (`M1: Working Alpha` Live Gate + Full Documentation Suite — 100% GREEN)
+1. **★ FIRST MAJOR MILESTONE — `M1: Working Alpha` Live FreeBSD 15.1-RELEASE-p8 Gate (`scripts/vm-alpha-e2e.sh`):**
+   - Cross-compiled static `CGO_ENABLED=0` `freebsd/amd64` payload (`kine v0.18.0`, `kube-apiserver`, `kube-controller-manager`, `kube-scheduler`, `kubectl` `v1.37.4`, `metrics-server v0.7.2`) and `k3freebsd`.
+   - `k3freebsd doctor`: `[PASS] kern.racct.enable 1`, `[PASS] ocijail`, `[PASS] pf`.
+   - `k3freebsd server`: control plane + `NodeReady=True` (`kubernetes.io/os=freebsd`, `INTERNAL-IP=10.0.2.15`) in **`2s`** (`<15s` gate); `k3freebsd status` verified all 5 supervised components (`kine`, `kube-apiserver`, `kube-controller-manager`, `kube-scheduler`, `metrics-server`).
+   - Workloads & storage: scheduled native FreeBSD `ocijail` VNET pods (`freebsd-httpd` mounting `nullfs -o ro` `ConfigMap` + `WaitForFirstConsumer` `zfs-local` PVC with verified `refquota=128M`, and `docker.io/dougrabson/freebsd15-minimal:latest`).
+   - DNS & `pf` networking: `kube-dns` (`10.43.0.10:53`), `Host -> ClusterIP` (`k3lo0` + `pf` translation), `Pod -> ClusterIP`, `Hairpin NAT` (`Pod -> own Service ClusterIP`), and `NodePort` (`10.0.2.15:<nodePort>`) all verified.
+   - Streaming, metrics & `k9s`: `kubectl logs`, `kubectl logs -f`, `kubectl exec`, `kubectl exec -it` (PTY + `TIOCSWINSZ`), `kubectl port-forward`, `kubectl top nodes`, `kubectl top pods` (`/stats/summary` + `/metrics/resource`), `k9s info`, and live PTY `k9s --readonly` all passed.
+   - Zero-leak teardown: deleting pods, Service, PVC, and ConfigMap left `0` jails (`jls -n`), `0` `veth_`/`epair` interfaces, `0` pod mounts, `0` `rctl` rules, and `0` residual container/PVC ZFS datasets.
+2. **Comprehensive Documentation & Multi-Format Diagram Suite:**
+   - Root & hub: `README.md`, `docs/README.md`
+   - Purpose & architecture: `docs/purpose.md`, `docs/architecture.md`
+   - User & operator guides: `docs/user-guide.md`, `docs/running.md`, `docs/how-to.md`
+   - Developer & AI agent guides: `docs/developer-guide.md`, `docs/ai-agent-guide.md`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`
+   - Diagrams (ASCII, Mermaid `.mmd`, native draw.io XML `.drawio`): `docs/diagrams/{README.md,ascii_architecture.txt,architecture.mmd,execution_flow.mmd,pod_vnet_lifecycle.mmd,architecture.drawio,execution_flow.drawio,storage_and_network.drawio}`
+3. **Local Verification & Portability Gates:**
+   - `./scripts/verify.sh full`: PASS (`gofmt`, `go vet`, `freebsd/amd64` + `freebsd/arm64` + `linux/amd64` `CGO_ENABLED=0` builds, 22/22 packages `-race` PASS, `78.1%` total statement coverage)
+   - `./scripts/vm-alpha-e2e.sh`: PASS (`69.58s`, exit `0`)
+   - Portability & XML checks: PASS (`0` personal paths/secrets; all `.drawio` XML files validated)
 
-## Dead Ends Recorded (Do Not Retry)
-1. `cvm --backend docker --agent agy`: headless container hit interactive `agy 1.5.29` OAuth login timeout (`60s`) despite staged `antigravity-oauth-token`.
-2. `invoke_subagent(..., Workspace="branch")` immediately after `git init` in the same session: language server only indexes `.git` at workspace open; solved cleanly with `git worktree add` + `invoke_subagent(..., Workspace="inherit")`. (Now that `.git` exists on disk, future fresh sessions detect `.git` at open.)
+## Dead Ends & Durable Lessons Recorded (Do Not Retry)
+1. `kine v0.13.9` required CGO (`go-sqlite3`); **`kine v0.18.0`** uses pure-Go `modernc.org/sqlite` under `CGO_ENABLED=0`.
+2. Upstream `kubernetes v1.35–v1.37` omits `pkg/securitycontext/util_freebsd.go` (only `util_darwin.go`/`util_windows.go`/`util_linux.go` exist); copying `util_darwin.go` to `util_freebsd.go` during `scripts/build-payload-freebsd.sh` enables unmodified pure-Go FreeBSD cross-compilation.
+3. FreeBSD `pf` host-to-`ClusterIP`/`NodePort` replies require `route-to (lo0 127.0.0.1) ... flags A/A no state` on `k3fbsd0` so `pf` un-RDRs the source back to `ClusterIP` on `lo0` `PF_OUT` (implemented in `pkg/netbsd/pf/compiler.go`).
+4. `cvm --backend docker --agent agy` hits interactive OAuth login timeout in headless containers; use native `invoke_subagent` with adaptive model tiers (`flash_lite` / `flash` / `pro`) + disjoint file ownership or `git worktree`.
 
-## Working Tree, Background Jobs & VM State
-- **Git branch:** `main`, clean working tree, all temporary worktrees (`wt-track-*`) and subagents pruned.
-- **Background jobs / VMs:** Zero running background tasks; zero VMs booted on `monster` or `om1`.
+## Working Tree, Remote, Background Jobs & VM State
+- **Git branch & remote:** `main` pushed to public GitHub remote `https://github.com/bsommers/k3freebsd`.
+- **Background jobs & VMs:** Zero active subagents or background tasks; `freebsd-dev` KVM guest cleanly stopped (`pre-k3freebsd-m1` snapshot retained for rollback if ever needed).
 
-## Pending Authorization & Exact Next Commands (Resume From Fresh Session)
-1. **Confirm VM boot authorization** on `monster` (`freebsd-dev` and/or `bsd1`) and/or `om1` (`freebsd-dev`).
-2. **Execute ★ `M1: Working Alpha` Live FreeBSD 15.1 Gate:**
-   ```bash
-   # Local FreeBSD 15.1 VM on monster:
-   VM_HOST=monster VM_NAME=freebsd-dev ./scripts/vm-alpha-e2e.sh
-   # And/or parallel clean-room FreeBSD 15.1 VM on om1:
-   VM_HOST=om1 VM_NAME=freebsd-dev ./scripts/vm-alpha-e2e.sh
-   ```
-3. **After `M1` passes:** Launch **Wave 2** (3 parallel zero-overlap tracks `E1`, `E2`, `E3` in `docs/plans/05-TRACK-E-MVP-MESH-NETPOL-MULTI-RUNTIME.md`) toward **`M2: Multi-Node & Multi-Runtime MVP`**.
+## Next Milestone (Resume From Fresh Session)
+Start a fresh session (`/exit` or `Ctrl+D`) to reset context window tokens, then execute **Wave 2** (`docs/plans/05-TRACK-E-MVP-MESH-NETPOL-MULTI-RUNTIME.md`) across 3 parallel `Model: "flash"` subagents (with `Model: "pro"` architectural/security review at merge) toward **`M2: Multi-Node & Multi-Runtime MVP`**:
+- **Track E1 (`pkg/apis/netv1`, `pkg/mesh`, `pkg/agent`, `e2e/mesh`):** `k3freebsd agent --server --token` join + in-kernel `if_wg(4)` (`k3wg0`) `MeshPeer` encrypted multi-node mesh.
+- **Track E2 (`pkg/netbsd/netpol`, `pkg/apis/helmv1`, `pkg/helm`, `pkg/rcd`):** Per-pod `pf` `NetworkPolicy` (`in/out on veth_*`), `HelmChart` CRD controller, and `/usr/local/etc/rc.d/k3freebsd` service installer.
+- **Track E3 (`pkg/runtime/linuxulator`, `pkg/runtime/bhyve`, `cmd/k3freebsd-guest-agent`):** `RuntimeClass: linux` (`Linuxulator`) and `RuntimeClass: vm` (`bhyve` UEFI UKI micro-VM over `virtio-console` HTTP/2 gRPC).

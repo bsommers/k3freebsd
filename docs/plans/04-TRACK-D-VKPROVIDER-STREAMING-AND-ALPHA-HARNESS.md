@@ -1051,12 +1051,11 @@ run_vm_ctl ssh "$VM_NAME" 'sudo sh -euxc "
 "'
 
 echo "==> [4/6] Uploading k3freebsd + K8s control-plane binaries"
-scp -P 2303 -i "${HOME}/.ssh/id_windevvm" "$DIST_DIR/k3freebsd" bill@127.0.0.1:/tmp/k3freebsd
-scp -P 2303 -i "${HOME}/.ssh/id_windevvm" "$DIST_DIR/bin/"* bill@127.0.0.1:/tmp/
-"$PROV_VM" ssh "$VM_NAME" 'sudo sh -euxc "
-  install -m 0755 /tmp/k3freebsd /usr/local/bin/k3freebsd
+run_vm_ctl sync "$VM_NAME" "$DIST_DIR/" /tmp/k3fbsd-dist/
+run_vm_ctl ssh "$VM_NAME" 'sudo sh -euxc "
+  install -m 0755 /tmp/k3fbsd-dist/k3freebsd /usr/local/bin/k3freebsd
   for b in kine kube-apiserver kube-controller-manager kube-scheduler kubectl metrics-server; do
-    install -m 0755 /tmp/\$b /usr/local/libexec/k3freebsd/bin/\$b
+    install -m 0755 /tmp/k3fbsd-dist/bin/\$b /usr/local/libexec/k3freebsd/bin/\$b
   done
   ln -sf /usr/local/libexec/k3freebsd/bin/kubectl /usr/local/bin/kubectl
   k3freebsd doctor

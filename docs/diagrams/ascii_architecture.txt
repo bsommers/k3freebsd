@@ -1,0 +1,131 @@
+================================================================================
+(a) FULL k3freebsd NODE & CONTROL PLANE STACK
+================================================================================
+
+  +--------------------------------------------------------------------------+
+  | External Clients:  kubectl   |   Helm   |   k9s (API + SPDY/WS + Top)    |
+  +-----------------------------------+--------------------------------------+
+                                      | HTTPS (:6444)
+                                      v
+  +--------------------------------------------------------------------------+
+  | k3freebsd server (cmd/k3freebsd + pkg/executor + pkg/certs)              |
+  |                                                                          |
+  |  +----------------------+    http://127.0.0.1:2379    +---------------+  |
+  |  | kube-apiserver :6444 | <-------------------------> | kine (:2379)  |  |
+  |  | Node,RBAC +          |                             | SQLite WAL    |  |
+  |  | NodeRestriction      |                             | db/state.db   |  |
+  |  +----+--------+--------+                             +---------------+  |
+  |       ^        ^                                                         |
+  |       |        +--------------------+                                    |
+  |       v                             v                                    |
+  |  +-------------------------+   +-------------------------+               |
+  |  | kube-controller-manager |   | kube-scheduler (:10259) |               |
+  |  | (:10257)                |   | --leader-elect=false    |               |
+  |  +-------------------------+   +-------------------------+               |
+  |                                                                          |
+  |  +--------------------------------------------------------------------+  |
+  |  | pkg/wiring.StartAlphaNodeStack                                     |  |
+  |  |                                                                    |  |
+  |  |  +---------------------------+   +------------------------------+  |  |
+  |  |  | pkg/vk.Provider (:10250)  |   | pkg/provisioner.Controller   |  |  |
+  |  |  | - NodeController + Leases |   | - k3freebsd.io/zfs-local     |  |  |
+  |  |  | - PodController           |   | - WaitForFirstConsumer       |  |  |
+  |  |  | - /containerLogs /exec    |   +---------------+--------------+  |  |
+  |  |  | - /attach /portForward    |                   | VolumeManager   |  |
+  |  |  | - /stats/summary          |                   v                 |  |
+  |  |  +-------------+-------------+   +------------------------------+  |  |
+  |  |                | RuntimeBackend  | pkg/dns.Resolver             |  |  |
+  |  |                v                 | <ClusterDNS>:53 UDP          |  |  |
+  |  |  +---------------------------+   +------------------------------+  |  |
+  |  |  | pkg/runtime.Backend       |                   ^                 |  |
+  |  |  | - pkg/oci (Pull + Tar)    |                   | 2s Sync Loop    |  |
+  |  |  | - pkg/storage (ZFS / UFS) |   +---------------+--------------+  |  |
+  |  |  | - pkg/ocijail (config/pty)|   | pkg/netbsd.Engine            |  |  |
+  |  |  | - pkg/rctl (pcpu/mem/proc)|   | - ipam (10.42.0.0/24)        |  |  |
+  |  |  +-------------+-------------+   | - vnet (k3fbsd0, k3lo0)      |  |  |
+  |  |                |                 | - pf (k3freebsd/base,svcs)   |  |  |
+  |  +----------------|-----------------|------------------------------+  |  |
+  +-------------------|-----------------|----------------------------------+  |
+                      v                 v
+  +--------------------------------------------------------------------------+
+  | FreeBSD 14.3/15.x Kernel: jail(2) + VNET + ZFS + RACCT/RCTL + pf(4)      |
+  +--------------------------------------------------------------------------+
+
+
+================================================================================
+(b) FREEBSD pf + k3lo0 + k3fbsd0 VNET PACKET PATHS
+================================================================================
+
+  sysctl: net.inet.ip.forwarding=1 | net.link.bridge.pfil_member=1
+          net.link.bridge.pfil_bridge=0 | net.pf.filter_local=1
+
+  [1] Pod -> ClusterIP (incl. Hairpin NAT when Client Pod == Backend Pod)
+  ----------------------------------------------------------------------------
+  +-------------------+    eth0     +-----------+    veth_a   +------------+
+  | Client Pod Jail   | ----------> | VNET      | ----------> | k3fbsd0    |
+  | 10.42.0.10/24     |  dst=VIP:P  | epairXb   |             | 10.42.0.1  |
+  +-------------------+             +-----------+             +-----+------+
+                                                                    |
+        PF_IN on epairXa: rdr -> Backend PodIP:TP (no `rdr pass`)   |
+        Hairpin NAT on k3fbsd0: src 10.42.0.0/24 -> (k3fbsd0)       v
+  +-------------------+    eth0     +-----------+    veth_b   +------------+
+  | Backend Pod Jail  | <---------- | VNET      | <---------- | pf Filter  |
+  | 10.42.0.11/24     |  dst=Pod:TP | epairYb   |             | pass rule  |
+  +-------------------+             +-----------+             +------------+
+
+  [2] Host -> ClusterIP (e.g. kube-apiserver -> metrics-server VIP) [ADR-01]
+  ----------------------------------------------------------------------------
+  +-------------------+             +-------------------+
+  | Host Process      | dst=VIP:P   | k3lo0 (lo clone)  |  VIP/32 aliases
+  | (e.g. apiserver)  | ----------> | NOT skipped by    |  bound here via
+  +-------------------+             | `set skip on lo0` |  SyncLoopbackVIPs
+                                    +---------+---------+
+                                              | Enters ip_input() -> PF_IN!
+                                              v
+  +-------------------+             +-------------------+
+  | Backend Pod Jail  | <---------- | pf: rdr on PF_IN  |
+  | 10.42.0.11:TP     |   k3fbsd0   | + nat from (k3lo0)|
+  +-------------------+             |   -> (k3fbsd0)    |
+                                    +-------------------+
+
+  [3] External -> NodePort -> Backend Pod
+  ----------------------------------------------------------------------------
+  +-------------------+  dst=NodeIP +-------------------+     +------------+
+  | External Client   | ----------> | ExtIF (e.g. vtnet0| --> | pf: rdr    |
+  +-------------------+  :NodePort  | / em0) PF_IN      |     | -> Pod:TP  |
+                                    +-------------------+     +-----+------+
+                                                                    |
+                                                                    v
+                                                              +------------+
+                                                              | k3fbsd0 -> |
+                                                              | Backend Pod|
+                                                              +------------+
+
+
+================================================================================
+(c) ZFS ChainID CoW LAYER & PVC DATASET HIERARCHY
+================================================================================
+
+  zpool (existing pool OR auto-bootstrapped <data-dir>/zpool.img, 16 GiB sparse)
+  |
+  +-- <rootDataset> (default: k3pool/k3freebsd, mountpoint=<data-dir>/zfs)
+      |
+      +-- layers/
+      |   +-- <chainID_L0>@ro           (zfs create + ApplyLayerTar + snapshot)
+      |   |      |
+      |   |      +-- (zfs clone) --> <chainID_L1> --> ApplyLayerTar --> @ro
+      |   |                               |
+      |   |                               +-- (zfs clone) --> <chainID_L2>@ro
+      |   |                                                      |
+      +-- containers/                                            | (zfs clone)
+      |   +-- <ctrID>/  <----------------------------------------+
+      |       (mountpoint=<data-dir>/zfs/containers/<ctrID>/root)
+      |       (property: refquota=<ephemeral-storage limit>)
+      |       (+ nullfs RO mounts: ConfigMap / Secret / DownwardAPI)
+      |       (+ devfs ruleset=4, fdescfs /dev/fd, tmpfs /tmp)
+      |
+      +-- pvcs/
+          +-- <pvcUID>/
+              (mountpoint=<data-dir>/zfs/pvcs/<pvcUID>)
+              (property: refquota=<PVC capacityBytes>)
+              (bound to PV pvc-<pvcUID> with NodeAffinity=hostname)

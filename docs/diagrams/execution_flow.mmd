@@ -1,0 +1,45 @@
+sequenceDiagram
+    autonumber
+    participant Client as kubectl / k9s
+    participant API as kube-apiserver (:6444)
+    participant VK as pkg/vk.Provider (:10250)
+    participant RT as pkg/runtime.Backend
+    participant OCI as pkg/oci + pkg/storage
+    participant NET as pkg/netbsd.Engine
+    participant JAIL as ocijail + rctl + pf
+
+    Client->>API: Apply Pod + Service + PVC
+    API-->>VK: Watch Pod Event (CreatePod)
+    VK->>VK: TranslatePod + Resolve ConfigMap/Secret/PVC/PullSecrets
+    VK->>RT: CreatePod(PodSandboxSpec)
+    RT->>OCI: Pull(image, os/arch) + MaterializeRootfs(ChainID, refquota)
+    OCI-->>RT: rootfs mountpoint
+    RT->>RT: Materialize Volumes + /etc/resolv.conf + config.json
+    RT->>JAIL: ocijail create --bundle ... [--console-socket /tmp/k3f-*.sock]
+    RT->>NET: SetupPodNetwork(podUID, ctrID)
+    NET->>NET: IPAM Allocate + epair create + k3fbsd0 addm + jexec eth0
+    NET-->>RT: PodNetworkAllocation (PodIP)
+    RT->>JAIL: rctl -a jail:ctrID:(pcpu|memoryuse|maxproc):deny
+    RT->>JAIL: ocijail start ctrID
+    RT-->>VK: PodSandboxStatus (Running, PodIP)
+    VK-->>API: Update PodStatus + NotifyPods
+
+    Note over API,NET: 2s Service & EndpointSlice Reconciliation Loop
+    API-->>NET: List Services + EndpointSlices
+    NET->>JAIL: ifconfig k3lo0 <ClusterIP>/32 alias + pfctl -a k3freebsd/services
+
+    Client->>API: kubectl exec -it / logs / port-forward
+    API->>VK: TLS :10250 (/exec, /containerLogs, /portForward)
+    VK->>RT: ExecInContainer / GetContainerLogs / DialPodPort
+    RT-->>Client: Streamed I/O & Exit Code
+
+    Note over Client,JAIL: 6-Step Panic-Safe Pod Teardown (ADR-03)
+    Client->>API: Delete Pod
+    API-->>VK: DeletePod
+    VK->>RT: DeletePod(podUID)
+    RT->>JAIL: 1. ocijail kill KILL
+    RT->>NET: 2. TeardownPodNetwork (destroy host epair + release IPAM)
+    RT->>JAIL: 3. ocijail delete --force
+    RT->>JAIL: 4. rctl -r jail:ctrID:
+    RT->>OCI: 5. zfs unmount -f + zfs destroy -rf
+    RT->>RT: 6. os.RemoveAll(podDir)

@@ -1,0 +1,32 @@
+stateDiagram-v2
+    [*] --> Pending: Pod scheduled to FreeBSD node
+
+    Pending --> ImagePullAndStorage: TranslatePod + Volumes resolved
+    ImagePullAndStorage --> JailCreated: ocijail create (vnet=new)
+    ImagePullAndStorage --> Failed: ErrImagePull / ErrStorageSetup
+
+    JailCreated --> VNetAttached: IPAM Allocate + epair + k3fbsd0 + jexec eth0
+    JailCreated --> Teardown: SetupPodNetwork error (rollback)
+
+    VNetAttached --> LimitsApplied: rctl -a (pcpu, memoryuse, maxproc)
+    LimitsApplied --> Running: ocijail start
+
+    Running --> Running: SyncLoopbackVIPs + pf k3freebsd/services + /stats/summary
+    Running --> Succeeded: ocijail state stopped (exitCode == 0)
+    Running --> Failed: ocijail state stopped (exitCode != 0)
+    Running --> Teardown: DeletePod requested
+
+    Succeeded --> Teardown: Pod deleted
+    Failed --> Teardown: Pod deleted or CreatePod rollback
+
+    state Teardown {
+        [*] --> KillProcs: 1. ocijail kill KILL
+        KillProcs --> DestroyEpair: 2. ifconfig veth_X destroy + IPAM Release
+        DestroyEpair --> DeleteJail: 3. ocijail delete --force
+        DeleteJail --> RemoveRctl: 4. rctl -r jail:ctrID
+        RemoveRctl --> DestroyRootfs: 5. zfs unmount -f + zfs destroy -rf
+        DestroyRootfs --> CleanPodDir: 6. Remove podDir + sockets
+        CleanPodDir --> [*]
+    }
+
+    Teardown --> [*]: Zero leaked jails/epairs/mounts/rctl/ZFS
