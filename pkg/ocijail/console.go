@@ -148,6 +148,38 @@ func (c *ConsoleListener) TakeFD(wait time.Duration) (*os.File, bool) {
 	}
 }
 
+// TakeFDWithDone waits for a PTY master FD or returns early if done closes without delivering one.
+func (c *ConsoleListener) TakeFDWithDone(done <-chan struct{}, wait time.Duration) (*os.File, bool) {
+	if wait <= 0 {
+		return c.TakeFD(0)
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case f := <-c.fdCh:
+		return f, f != nil
+	case <-c.doneCh:
+		select {
+		case f := <-c.fdCh:
+			return f, f != nil
+		default:
+			return nil, false
+		}
+	case <-done:
+		// Allow a brief drain in case the runtime delivered the FD right as the process exited.
+		drain := time.NewTimer(25 * time.Millisecond)
+		defer drain.Stop()
+		select {
+		case f := <-c.fdCh:
+			return f, f != nil
+		case <-drain.C:
+			return nil, false
+		}
+	case <-timer.C:
+		return nil, false
+	}
+}
+
 func (c *ConsoleListener) Close() error {
 	var closeErr error
 	c.once.Do(func() {

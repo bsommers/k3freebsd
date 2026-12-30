@@ -1,5 +1,12 @@
 coverage.out
 dist/
 bin/
+.cache/
 .superpowers/
 .cvm-out/
+.agents/
+.claude/
+.cursor/
+.grok/
+.opencode/
+.pi/

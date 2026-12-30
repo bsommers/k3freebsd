@@ -210,13 +210,14 @@ func (z *ZFSSnapshotter) DestroyRootfs(ctx context.Context, containerID string) 
 		return err
 	}
 	ctrDS := z.rootDataset + "/containers/" + containerID
-	if !z.datasetExists(ctx, ctrDS) {
-		return nil
+	ctrDir := filepath.Join(z.mountBase, "containers", containerID)
+	if z.datasetExists(ctx, ctrDS) {
+		_, _ = z.runner.Run(ctx, execseam.Spec{Name: "zfs", Args: []string{"unmount", "-f", ctrDS}})
+		if _, err := z.runner.Run(ctx, execseam.Spec{Name: "zfs", Args: []string{"destroy", "-rf", ctrDS}}); err != nil {
+			return contracts.NewError(contracts.ErrStorageSetup, "zfs destroy container clone failed", err)
+		}
 	}
-	_, _ = z.runner.Run(ctx, execseam.Spec{Name: "zfs", Args: []string{"unmount", "-f", ctrDS}})
-	if _, err := z.runner.Run(ctx, execseam.Spec{Name: "zfs", Args: []string{"destroy", "-rf", ctrDS}}); err != nil {
-		return contracts.NewError(contracts.ErrStorageSetup, "zfs destroy container clone failed", err)
-	}
+	_ = os.RemoveAll(ctrDir)
 	return nil
 }
 

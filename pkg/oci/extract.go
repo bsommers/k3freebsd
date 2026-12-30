@@ -102,7 +102,12 @@ func validateSymlinkTarget(absRoot, linkPath, linkTarget string) error {
 	}
 	normTarget := strings.ReplaceAll(linkTarget, "\\", "/")
 	if filepath.IsAbs(linkTarget) || strings.HasPrefix(normTarget, "/") {
-		return contracts.NewError(contracts.ErrInvalidSpec, "absolute symlink target rejected: "+linkTarget, nil)
+		// In OCI rootfs layers, absolute symlinks (e.g. /usr/share/misc/termcap) resolve
+		// relative to the container root; reject only if dot-dot traversal escapes absRoot.
+		if hasDotDotSegment(normTarget) {
+			return contracts.NewError(contracts.ErrInvalidSpec, "absolute symlink target escapes root: "+linkTarget, nil)
+		}
+		return nil
 	}
 	resolved := filepath.Clean(filepath.Join(filepath.Dir(linkPath), normTarget))
 	relCheck, err := filepath.Rel(absRoot, resolved)

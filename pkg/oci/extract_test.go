@@ -131,8 +131,8 @@ func TestApplyLayerTarBlocksAdversarialTraversalsAndSymlinkEscapes(t *testing.T)
 			entries: []tarEntry{{"a/b/../../../escape", tar.TypeReg, "pwn", ""}},
 		},
 		{
-			name:    "absolute symlink target",
-			entries: []tarEntry{{"etc/passwd", tar.TypeSymlink, "", "/etc/passwd"}},
+			name:    "absolute symlink target escaping root",
+			entries: []tarEntry{{"etc/passwd", tar.TypeSymlink, "", "/../../etc/passwd"}},
 		},
 		{
 			name:    "relative symlink escaping root",

@@ -595,4 +595,11 @@ func TestProjectedHostPathAndEdgeCases(t *testing.T) {
 	if err := prov.AttachToContainer(ctx, "default", "proj", "c1", attach); err != nil {
 		t.Fatalf("AttachToContainer: %v", err)
 	}
+
+	// Verify /metrics/resource endpoint exposes Prometheus metrics consumed by metrics-server
+	mRec := httptest.NewRecorder()
+	prov.NewMux().ServeHTTP(mRec, httptest.NewRequest(http.MethodGet, "/metrics/resource", nil))
+	if mRec.Code != http.StatusOK || !strings.Contains(mRec.Body.String(), "node_cpu_usage_seconds_total") {
+		t.Fatalf("unexpected /metrics/resource response code=%d body=%s", mRec.Code, mRec.Body.String())
+	}
 }

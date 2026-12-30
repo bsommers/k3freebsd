@@ -7,6 +7,7 @@ import (
 	"github.com/bsommers/k3freebsd/pkg/contracts"
 	"github.com/bsommers/k3freebsd/pkg/provisioner"
 	corev1 "k8s.io/api/core/v1"
+	storagev1 "k8s.io/api/storage/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -140,5 +141,55 @@ func TestControllerProvisionBindAndReclaimLifecycle(t *testing.T) {
 	cancel()
 	if err := ctrl.Run(runCtx, 0); err != nil {
 		t.Fatalf("Run: %v", err)
+	}
+}
+
+func TestControllerWaitForFirstConsumerRespectsSelectedNode(t *testing.T) {
+	ctx := context.Background()
+	vm := &fakeVolMgr{created: make(map[string]int64)}
+	wffc := storagev1.VolumeBindingWaitForFirstConsumer
+	scName := "zfs-local"
+	client := fake.NewClientset(&storagev1.StorageClass{
+		ObjectMeta:        metav1.ObjectMeta{Name: scName},
+		Provisioner:       provisioner.ProvisionerName,
+		VolumeBindingMode: &wffc,
+	})
+	ctrl := provisioner.NewController(client, vm, "freebsd-dev").WithSkipEnsureStorageClass()
+
+	pvc := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			UID:       types.UID("pvc-wffc"),
+			Namespace: "default",
+			Name:      "data",
+		},
+		Spec: corev1.PersistentVolumeClaimSpec{
+			StorageClassName: &scName,
+			AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+			Resources: corev1.VolumeResourceRequirements{
+				Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")},
+			},
+		},
+	}
+	if _, err := client.CoreV1().PersistentVolumeClaims("default").Create(ctx, pvc, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	// Without selected-node annotation, WaitForFirstConsumer must stay unbound
+	if err := ctrl.ReconcileOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(vm.created) != 0 {
+		t.Fatalf("expected no provisioning before selected-node is set")
+	}
+
+	// Setting selected-node triggers provisioning & binding
+	pvc.Annotations = map[string]string{"volume.kubernetes.io/selected-node": "freebsd-dev"}
+	if _, err := client.CoreV1().PersistentVolumeClaims("default").Update(ctx, pvc, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctrl.ReconcileOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := vm.created["pvc-wffc"]; !ok {
+		t.Fatalf("expected WaitForFirstConsumer PVC provisioned once selected-node matched")
 	}
 }

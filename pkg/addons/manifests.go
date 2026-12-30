@@ -16,7 +16,14 @@ import (
 )
 
 func RenderBootstrapManifests(clusterDNS, metricsImage string) string {
-	return fmt.Sprintf(`apiVersion: node.k8s.io/v1
+	return RenderBootstrapManifestsWithEndpoint(clusterDNS, metricsImage, "")
+}
+
+// RenderBootstrapManifestsWithEndpoint renders core RuntimeClasses, zfs-local StorageClass,
+// kube-dns Service, and metrics-server RBAC/Service/APIService. When metricsImage is "native"
+// and nodeIP is valid, metrics-server is wired via native Endpoints/EndpointSlice without a Pod Deployment.
+func RenderBootstrapManifestsWithEndpoint(clusterDNS, metricsImage, nodeIP string) string {
+	base := fmt.Sprintf(`apiVersion: node.k8s.io/v1
 kind: RuntimeClass
 metadata:
   name: freebsd
@@ -113,8 +120,6 @@ metadata:
   labels:
     k8s-app: metrics-server
 spec:
-  selector:
-    k8s-app: metrics-server
   ports:
   - name: https
     port: 443
@@ -134,7 +139,44 @@ spec:
   insecureSkipTLSVerify: true
   groupPriorityMinimum: 100
   versionPriority: 100
+`, clusterDNS)
+
+	if strings.EqualFold(strings.TrimSpace(metricsImage), "native") && strings.TrimSpace(nodeIP) != "" {
+		return base + fmt.Sprintf(`---
+apiVersion: v1
+kind: Endpoints
+metadata:
+  name: metrics-server
+  namespace: kube-system
+subsets:
+- addresses:
+  - ip: %s
+  ports:
+  - name: https
+    port: 10251
+    protocol: TCP
 ---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: metrics-server-native
+  namespace: kube-system
+  labels:
+    kubernetes.io/service-name: metrics-server
+addressType: IPv4
+endpoints:
+- addresses:
+  - %s
+  conditions:
+    ready: true
+ports:
+- name: https
+  port: 10251
+  protocol: TCP
+`, nodeIP, nodeIP)
+	}
+
+	return base + fmt.Sprintf(`---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -162,7 +204,7 @@ spec:
         - --kubelet-use-node-status-port
         - --kubelet-insecure-tls
         - --metric-resolution=15s
-`, clusterDNS, metricsImage)
+`, metricsImage)
 }
 
 type Reconciler struct {
@@ -186,6 +228,11 @@ func NewReconciler(manifestDir string, runner execseam.Runner, kubectlBin, kubec
 // Apply writes 00-bootstrap.yaml and applies it via kubectl only when content changes.
 // Repeated calls with identical inputs are idempotent no-ops.
 func (r *Reconciler) Apply(ctx context.Context, clusterDNS, metricsImage string) (bool, error) {
+	return r.ApplyWithEndpoint(ctx, clusterDNS, metricsImage, "")
+}
+
+// ApplyWithEndpoint writes 00-bootstrap.yaml and applies it via kubectl only when content changes.
+func (r *Reconciler) ApplyWithEndpoint(ctx context.Context, clusterDNS, metricsImage, nodeIP string) (bool, error) {
 	if _, err := netip.ParseAddr(clusterDNS); err != nil {
 		return false, contracts.NewError(contracts.ErrInvalidSpec, "invalid clusterDNS IP", err)
 	}
@@ -196,7 +243,7 @@ func (r *Reconciler) Apply(ctx context.Context, clusterDNS, metricsImage string)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	rendered := RenderBootstrapManifests(clusterDNS, metricsImage)
+	rendered := RenderBootstrapManifestsWithEndpoint(clusterDNS, metricsImage, nodeIP)
 	sum := sha256.Sum256([]byte(rendered))
 	digest := hex.EncodeToString(sum[:])
 

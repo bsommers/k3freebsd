@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"github.com/bsommers/k3freebsd/pkg/ocijail"
 	"github.com/bsommers/k3freebsd/pkg/rctl"
 	"github.com/bsommers/k3freebsd/pkg/storage"
+	"golang.org/x/sys/unix"
 )
 
 var _ contracts.RuntimeBackend = (*Backend)(nil)
@@ -39,6 +41,7 @@ type podRecord struct {
 	containerIDs  []string
 	containerByNm map[string]string
 	podDir        string
+	ptyFiles      []*os.File
 }
 
 type Backend struct {
@@ -255,23 +258,57 @@ func (b *Backend) CreatePod(ctx context.Context, spec contracts.PodSandboxSpec) 
 			return contracts.ContainerStatus{}, err
 		}
 
+		logsDir := filepath.Join(podDir, "logs")
+		if err := os.MkdirAll(logsDir, 0o750); err != nil {
+			return contracts.ContainerStatus{}, err
+		}
+		logFile, err := os.OpenFile(filepath.Join(logsDir, c.Name+".log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o640)
+		if err != nil {
+			return contracts.ContainerStatus{}, err
+		}
+
 		createArgs := []string{"--root", b.cfg.OcijailDir, "create", "--bundle", bundleDir}
 		var consoleLn *ocijail.ConsoleListener
 		if c.TTY {
 			consoleLn, err = ocijail.StartConsoleListener()
 			if err != nil {
+				_ = logFile.Close()
 				return contracts.ContainerStatus{}, err
 			}
-			defer func() { _ = consoleLn.Close() }()
 			createArgs = append(createArgs, "--console-socket", consoleLn.Path())
 		}
 		createArgs = append(createArgs, ctrID)
 
-		if _, err := b.runner.Run(ctx, execseam.Spec{
+		createSpec := execseam.Spec{
 			Name: "ocijail",
 			Args: createArgs,
-		}); err != nil {
-			return contracts.ContainerStatus{}, contracts.NewError(contracts.ErrSandboxSpawn, "ocijail create failed for "+ctrID, err)
+		}
+		if !c.TTY {
+			createSpec.Stdout = logFile
+			createSpec.Stderr = logFile
+		}
+		_, createErr := b.runner.Run(ctx, createSpec)
+		if createErr != nil {
+			if consoleLn != nil {
+				_ = consoleLn.Close()
+			}
+			_ = logFile.Close()
+			return contracts.ContainerStatus{}, contracts.NewError(contracts.ErrSandboxSpawn, "ocijail create failed for "+ctrID, createErr)
+		}
+		if c.TTY {
+			ptyFile, gotFD := consoleLn.FinishAndTakeFD()
+			_ = consoleLn.Close()
+			if gotFD {
+				rec.ptyFiles = append(rec.ptyFiles, ptyFile)
+				go func(pf, lf *os.File) {
+					_, _ = io.Copy(lf, pf)
+					_ = lf.Close()
+				}(ptyFile, logFile)
+			} else {
+				_ = logFile.Close()
+			}
+		} else {
+			_ = logFile.Close()
 		}
 
 		if seqIdx == 0 {
@@ -365,6 +402,11 @@ func (b *Backend) teardownRecord(ctx context.Context, rec *podRecord, teardownNe
 			Args: []string{"--root", b.cfg.OcijailDir, "kill", rec.containerIDs[i], "KILL"},
 		})
 	}
+	for _, pf := range rec.ptyFiles {
+		if pf != nil {
+			_ = pf.Close()
+		}
+	}
 	// 2. Destroy host epairXa + flush pf anchor before jail_remove / ocijail delete
 	if teardownNet && !rec.spec.HostNetwork {
 		_ = b.netw.TeardownPodNetwork(ctx, rec.spec.PodUID)
@@ -453,7 +495,22 @@ func (b *Backend) ListPods(ctx context.Context) ([]*contracts.PodSandboxStatus, 
 	return out, nil
 }
 
-func (b *Backend) GetContainerLogs(_ context.Context, opts contracts.LogOptions) (io.ReadCloser, error) {
+func tailFilterBytes(data []byte, tailLines int64) []byte {
+	if tailLines <= 0 {
+		return data
+	}
+	trimmed := strings.TrimSuffix(string(data), "\n")
+	if trimmed == "" {
+		return nil
+	}
+	lines := strings.Split(trimmed, "\n")
+	if int64(len(lines)) > tailLines {
+		lines = lines[int64(len(lines))-tailLines:]
+	}
+	return []byte(strings.Join(lines, "\n") + "\n")
+}
+
+func (b *Backend) GetContainerLogs(ctx context.Context, opts contracts.LogOptions) (io.ReadCloser, error) {
 	if strings.ContainsAny(opts.Container, `/\`) || strings.Contains(opts.Container, "..") {
 		return nil, contracts.NewError(contracts.ErrInvalidSpec, "invalid container name: "+opts.Container, nil)
 	}
@@ -470,26 +527,88 @@ func (b *Backend) GetContainerLogs(_ context.Context, opts contracts.LogOptions)
 		return nil, contracts.NewError(contracts.ErrNotFound, "pod not found", nil)
 	}
 	logPath := filepath.Join(podDir, "logs", opts.Container+".log")
-	data, err := os.ReadFile(logPath)
-	if os.IsNotExist(err) {
-		return io.NopCloser(bytes.NewReader(nil)), nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if opts.TailLines > 0 {
-		trimmed := strings.TrimSuffix(string(data), "\n")
-		if trimmed == "" {
-			data = nil
-		} else {
-			lines := strings.Split(trimmed, "\n")
-			if int64(len(lines)) > opts.TailLines {
-				lines = lines[int64(len(lines))-opts.TailLines:]
-			}
-			data = []byte(strings.Join(lines, "\n") + "\n")
+	if !opts.Follow {
+		data, err := os.ReadFile(logPath)
+		if os.IsNotExist(err) {
+			return io.NopCloser(bytes.NewReader(nil)), nil
 		}
+		if err != nil {
+			return nil, err
+		}
+		data = tailFilterBytes(data, opts.TailLines)
+		return io.NopCloser(bytes.NewReader(data)), nil
 	}
-	return io.NopCloser(bytes.NewReader(data)), nil
+
+	pr, pw := io.Pipe()
+	go func() {
+		defer func() { _ = pw.Close() }()
+		var offset int64
+		if initial, err := os.ReadFile(logPath); err == nil {
+			offset = int64(len(initial))
+			if out := tailFilterBytes(initial, opts.TailLines); len(out) > 0 {
+				if _, werr := pw.Write(out); werr != nil {
+					return
+				}
+			}
+		}
+
+		ticker := time.NewTicker(150 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+			f, err := os.Open(logPath)
+			if err == nil {
+				if st, serr := f.Stat(); serr == nil && st.Size() > offset {
+					if _, seekErr := f.Seek(offset, io.SeekStart); seekErr == nil {
+						buf, rerr := io.ReadAll(f)
+						if len(buf) > 0 {
+							offset += int64(len(buf))
+							if _, werr := pw.Write(buf); werr != nil {
+								_ = f.Close()
+								return
+							}
+						}
+						if rerr != nil {
+							_ = f.Close()
+							return
+						}
+					}
+				}
+				_ = f.Close()
+			}
+
+			st, stErr := b.GetPodStatus(ctx, opts.PodUID)
+			if stErr != nil {
+				return
+			}
+			stillRunning := false
+			for _, cs := range st.ContainerStatuses {
+				if cs.Name == opts.Container && cs.State == contracts.ContainerRunning {
+					stillRunning = true
+					break
+				}
+			}
+			if !stillRunning {
+				// Drain one final time after container exit before closing EOF.
+				if f, err := os.Open(logPath); err == nil {
+					if fi, serr := f.Stat(); serr == nil && fi.Size() > offset {
+						if _, seekErr := f.Seek(offset, io.SeekStart); seekErr == nil {
+							if buf, _ := io.ReadAll(f); len(buf) > 0 {
+								_, _ = pw.Write(buf)
+							}
+						}
+					}
+					_ = f.Close()
+				}
+				return
+			}
+		}
+	}()
+	return pr, nil
 }
 
 func (b *Backend) ExecInContainer(ctx context.Context, opts contracts.ExecOptions) (int32, error) {
@@ -534,31 +653,108 @@ func (b *Backend) ExecInContainer(ctx context.Context, opts contracts.ExecOption
 			return 1, err
 		}
 		defer func() { _ = consoleLn.Close() }()
-		execArgs = append(execArgs, "--console-socket", consoleLn.Path())
+		execArgs = append(execArgs, "-t", "--console-socket", consoleLn.Path())
 	}
 	execArgs = append(execArgs, ctrID)
 
-	res, err := b.runner.Run(ctx, execseam.Spec{
-		Name:  "ocijail",
-		Args:  execArgs,
-		Stdin: opts.Stdin,
-	})
-	if consoleLn != nil {
-		if ptyFile, gotFD := consoleLn.FinishAndTakeFD(); gotFD {
+	if !opts.TTY {
+		res, runErr := b.runner.Run(ctx, execseam.Spec{
+			Name:   "ocijail",
+			Args:   execArgs,
+			Stdin:  opts.Stdin,
+			Stdout: opts.Stdout,
+			Stderr: opts.Stderr,
+		})
+		if runErr != nil {
+			code := res.ExitCode
+			if code == 0 {
+				code = 1
+			}
+			return int32(code), nil
+		}
+		return 0, nil
+	}
+
+	type runResult struct {
+		res execseam.Result
+		err error
+	}
+	runDone := make(chan runResult, 1)
+	go func() {
+		r, rerr := b.runner.Run(ctx, execseam.Spec{
+			Name: "ocijail",
+			Args: execArgs,
+		})
+		runDone <- runResult{res: r, err: rerr}
+	}()
+
+	var rr runResult
+	if ptyFile, gotFD := consoleLn.TakeFDWithDone(func() <-chan struct{} {
+		ch := make(chan struct{})
+		go func() {
+			r := <-runDone
+			rr = r
+			runDone <- r
+			close(ch)
+		}()
+		return ch
+	}(), 5*time.Second); gotFD {
+		stopPTY := make(chan struct{})
+		if opts.Resize != nil {
+			go func() {
+				for {
+					select {
+					case <-stopPTY:
+						return
+					case sz, ok := <-opts.Resize:
+						if !ok {
+							return
+						}
+						if sz.Width > 0 && sz.Height > 0 {
+							_ = unix.IoctlSetWinsize(int(ptyFile.Fd()), unix.TIOCSWINSZ, &unix.Winsize{
+								Row: sz.Height,
+								Col: sz.Width,
+							})
+						}
+					}
+				}
+			}()
+		}
+		if opts.Stdin != nil {
+			go func() {
+				_, _ = io.Copy(ptyFile, opts.Stdin)
+			}()
+		}
+		outDone := make(chan struct{})
+		go func() {
 			if opts.Stdout != nil {
 				_, _ = io.Copy(opts.Stdout, ptyFile)
+			} else {
+				_, _ = io.Copy(io.Discard, ptyFile)
 			}
-			_ = ptyFile.Close()
+			close(outDone)
+		}()
+		rr = <-runDone
+		close(stopPTY)
+		// Give PTY output a brief window to flush after exec exits, then close PTY master.
+		select {
+		case <-outDone:
+		case <-time.After(100 * time.Millisecond):
+		}
+		_ = ptyFile.Close()
+		<-outDone
+	} else {
+		rr = <-runDone
+		if opts.Stdout != nil && rr.res.Stdout != "" {
+			_, _ = io.WriteString(opts.Stdout, rr.res.Stdout)
+		}
+		if opts.Stderr != nil && rr.res.Stderr != "" {
+			_, _ = io.WriteString(opts.Stderr, rr.res.Stderr)
 		}
 	}
-	if opts.Stdout != nil && res.Stdout != "" {
-		_, _ = io.WriteString(opts.Stdout, res.Stdout)
-	}
-	if opts.Stderr != nil && res.Stderr != "" {
-		_, _ = io.WriteString(opts.Stderr, res.Stderr)
-	}
-	if err != nil {
-		code := res.ExitCode
+
+	if rr.err != nil {
+		code := rr.res.ExitCode
 		if code == 0 {
 			code = 1
 		}
@@ -615,6 +811,8 @@ func (b *Backend) CollectStats(ctx context.Context) (*contracts.NodeStats, error
 		NodeName:  b.cfg.NodeName,
 		StartTime: b.booted,
 	}
+	b.populateHostStats(ctx, ns)
+	var podCPUCoreNS, podCPUNano, podWS uint64
 	for _, r := range snaps {
 		ps := contracts.PodStats{
 			PodUID:    r.uid,
@@ -632,13 +830,71 @@ func (b *Backend) CollectStats(ctx context.Context) (*contracts.NodeStats, error
 			ps.Containers = append(ps.Containers, st)
 			ps.EphemeralUsedByte += used
 			ps.EphemeralCapByte += capB
-			ns.UsageNanoCores += st.UsageNanoCores
-			ns.UsageCoreNanoSecs += st.UsageCoreNanoSecs
-			ns.WorkingSetBytes += st.WorkingSetBytes
+			podCPUNano += st.UsageNanoCores
+			podCPUCoreNS += st.UsageCoreNanoSecs
+			podWS += st.WorkingSetBytes
 		}
 		ns.Pods = append(ns.Pods, ps)
 	}
+	if ns.UsageCoreNanoSecs == 0 {
+		ns.UsageCoreNanoSecs = podCPUCoreNS
+	}
+	if ns.UsageNanoCores == 0 {
+		ns.UsageNanoCores = podCPUNano
+	}
+	if ns.WorkingSetBytes == 0 {
+		ns.WorkingSetBytes = podWS
+	}
 	return ns, nil
+}
+
+func (b *Backend) populateHostStats(ctx context.Context, ns *contracts.NodeStats) {
+	res, err := b.runner.Run(ctx, execseam.Spec{
+		Name: "sysctl",
+		Args: []string{
+			"-n",
+			"kern.cp_time",
+			"hw.pagesize",
+			"vm.stats.vm.v_active_count",
+			"vm.stats.vm.v_wire_count",
+			"vm.stats.vm.v_free_count",
+			"vm.stats.vm.v_inactive_count",
+		},
+	})
+	if err != nil {
+		return
+	}
+	lines := strings.Split(strings.TrimSpace(res.Stdout), "\n")
+	if len(lines) < 6 {
+		return
+	}
+	cpFields := strings.Fields(lines[0])
+	if len(cpFields) >= 4 {
+		var busyTicks uint64
+		for i := 0; i < 4; i++ {
+			if v, perr := strconv.ParseUint(cpFields[i], 10, 64); perr == nil {
+				busyTicks += v
+			}
+		}
+		if busyTicks > 0 {
+			// FreeBSD stathz is typically 128 Hz (~7,812,500 ns/tick)
+			ns.UsageCoreNanoSecs = busyTicks * 7_812_500
+		}
+	}
+	pageSize, err := strconv.ParseUint(strings.TrimSpace(lines[1]), 10, 64)
+	if err != nil || pageSize == 0 {
+		return
+	}
+	parseU64 := func(s string) uint64 {
+		v, _ := strconv.ParseUint(strings.TrimSpace(s), 10, 64)
+		return v
+	}
+	active := parseU64(lines[2])
+	wire := parseU64(lines[3])
+	free := parseU64(lines[4])
+	inactive := parseU64(lines[5])
+	ns.WorkingSetBytes = (active + wire) * pageSize
+	ns.AvailableMemBytes = (free + inactive) * pageSize
 }
 
 func sanitizeID(s string) string {

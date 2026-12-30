@@ -1,10 +1,12 @@
 package config_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/bsommers/k3freebsd/pkg/config"
 	"github.com/bsommers/k3freebsd/pkg/contracts"
+	"github.com/bsommers/k3freebsd/pkg/execseam"
 )
 
 func TestDefaultServerConfigValidates(t *testing.T) {
@@ -164,5 +166,21 @@ func TestServerConfigBoundariesAndNegatives(t *testing.T) {
 				t.Fatalf("got err=%v, want code %s", err, tc.errCode)
 			}
 		})
+	}
+}
+
+func TestResolveNetworkDefaultsAutoDetectsExtIfAndNodeIP(t *testing.T) {
+	fake := execseam.NewFakeRunner()
+	fake.On("route", []string{"-n", "get", "default"}, execseam.Result{
+		Stdout: "   route to: 0.0.0.0\n  interface: vtnet0\n",
+	})
+	fake.On("ifconfig", []string{"vtnet0", "inet"}, execseam.Result{
+		Stdout: "\tinet 10.0.2.15 netmask 0xffffff00 broadcast 10.0.2.255\n",
+	})
+
+	cfg := config.DefaultServerConfig()
+	config.ResolveNetworkDefaults(context.Background(), fake, &cfg)
+	if cfg.ExtInterface != "vtnet0" || cfg.NodeIP != "10.0.2.15" {
+		t.Fatalf("got extIf=%q nodeIP=%q, want vtnet0 / 10.0.2.15", cfg.ExtInterface, cfg.NodeIP)
 	}
 }

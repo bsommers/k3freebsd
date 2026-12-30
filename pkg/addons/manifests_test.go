@@ -83,3 +83,21 @@ func TestReconcilerApplyIsIdempotentAndRollsBackOnFailure(t *testing.T) {
 		t.Fatalf("expected updated image to trigger re-apply, got applied=%v err=%v", applied, err)
 	}
 }
+
+func TestRenderBootstrapManifestsWithEndpointNative(t *testing.T) {
+	yaml := addons.RenderBootstrapManifestsWithEndpoint("10.43.0.10", "native", "10.0.2.15")
+	if strings.Contains(yaml, "kind: Deployment") {
+		t.Fatalf("native mode must not emit Deployment:\n%s", yaml)
+	}
+	for _, needle := range []string{
+		"kind: Endpoints",
+		"kind: EndpointSlice",
+		"10.0.2.15",
+		"port: 10251",
+		"v1beta1.metrics.k8s.io",
+	} {
+		if !strings.Contains(yaml, needle) {
+			t.Fatalf("missing %q in native manifests:\n%s", needle, yaml)
+		}
+	}
+}

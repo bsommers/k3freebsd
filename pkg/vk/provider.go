@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bsommers/k3freebsd/pkg/contracts"
+	dto "github.com/prometheus/client_model/go"
 	"github.com/virtual-kubelet/virtual-kubelet/node"
 	vkapi "github.com/virtual-kubelet/virtual-kubelet/node/api"
 	corev1 "k8s.io/api/core/v1"
@@ -421,6 +422,18 @@ func (p *Provider) GetStatsSummary(ctx context.Context) (*statsv1alpha1.Summary,
 	return BuildStatsSummaryStruct(ns), nil
 }
 
+// GetMetricsResource collects live node & pod metrics in Prometheus format for /metrics/resource.
+func (p *Provider) GetMetricsResource(ctx context.Context) ([]*dto.MetricFamily, error) {
+	ns, err := p.rt.CollectStats(ctx)
+	if err != nil {
+		return nil, wrapCodedErr(err)
+	}
+	if ns == nil {
+		return nil, wrapCodedErr(contracts.NewError(contracts.ErrInternal, "runtime returned nil stats", nil))
+	}
+	return BuildMetricsResourceFamilies(ns), nil
+}
+
 // ConfigureNode populates corev1.Node labels, Capacity, Allocatable, NodeInfo, DaemonEndpoints,
 // Addresses, and Conditions required by the Kubernetes scheduler, metrics-server, and k9s.
 func (p *Provider) ConfigureNode(_ context.Context, node *corev1.Node) {
@@ -552,6 +565,7 @@ func (p *Provider) PodHandlerConfig() vkapi.PodHandlerConfig {
 		GetPods:               p.GetPods,
 		GetPodsFromKubernetes: p.GetPods,
 		GetStatsSummary:       p.GetStatsSummary,
+		GetMetricsResource:    p.GetMetricsResource,
 		StreamIdleTimeout:     15 * time.Minute,
 		StreamCreationTimeout: 30 * time.Second,
 	}

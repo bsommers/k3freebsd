@@ -10,7 +10,7 @@ cd "$ROOT_DIR"
 TIER="${1:-quick}" # quick | unit | cross | full
 
 echo "==> [1/3] Vet & Format Check"
-UNFMT="$(gofmt -l .)"
+UNFMT="$(gofmt -l cmd pkg)"
 if [[ -n "$UNFMT" ]]; then
   echo "ERROR: unformatted Go files:"
   echo "$UNFMT"

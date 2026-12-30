@@ -229,3 +229,24 @@ func TestSupervisorKineCrashTriggersSupervisedShutdownAndRestart(t *testing.T) {
 		t.Fatalf("expected kine to auto-restart once, status=%+v", supRestart.Status()["kine"])
 	}
 }
+
+func TestBuildMetricsServerSpecDetectsNativeBinary(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.DefaultServerConfig()
+	cfg.DataDir = dir
+	cfg.PayloadBinDir = dir
+	pki, err := certs.EnsurePKIWithPort(dir, "node1", cfg.APIServerPort, nil, []string{"localhost"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := executor.BuildMetricsServerSpec(cfg, pki); ok {
+		t.Fatal("expected BuildMetricsServerSpec=false when binary absent")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "metrics-server"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	spec, ok := executor.BuildMetricsServerSpec(cfg, pki)
+	if !ok || spec.Name != "metrics-server" || spec.ReadyTCPAddr != "127.0.0.1:10251" {
+		t.Fatalf("unexpected BuildMetricsServerSpec: ok=%v spec=%+v", ok, spec)
+	}
+}

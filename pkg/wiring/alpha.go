@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"os"
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
@@ -217,6 +218,7 @@ func RunNetSetupHook(ctx context.Context, cfg config.ServerConfig, runner execse
 		return err
 	}
 	netEng, err := netbsd.NewEngine(netbsd.Config{
+		ExtInterface:   cfg.ExtInterface,
 		BridgeName:     "k3fbsd0",
 		LoopbackClone:  "k3lo0",
 		NodeIP:         nodeIP,
@@ -240,6 +242,7 @@ func StartAlphaNodeStack(ctx context.Context, cfg config.ServerConfig, pki *cert
 		return err
 	}
 	netEng, err := netbsd.NewEngine(netbsd.Config{
+		ExtInterface:   cfg.ExtInterface,
 		BridgeName:     "k3fbsd0",
 		LoopbackClone:  "k3lo0",
 		NodeIP:         nodeIP,
@@ -357,7 +360,7 @@ func StartAlphaNodeStack(ctx context.Context, cfg config.ServerConfig, pki *cert
 		_ = podCtrl.Run(ctx, 4)
 	}()
 
-	pvcCtrl := provisioner.NewController(kubeClient, snap, cfg.NodeName)
+	pvcCtrl := provisioner.NewController(kubeClient, snap, cfg.NodeName).WithSkipEnsureStorageClass()
 	go func() {
 		_ = pvcCtrl.Run(ctx, 2*time.Second)
 	}()
@@ -366,12 +369,16 @@ func StartAlphaNodeStack(ctx context.Context, cfg config.ServerConfig, pki *cert
 	go func() {
 		kubectlPath := filepath.Join(cfg.PayloadBinDir, "kubectl")
 		addonRec := addons.NewReconciler(filepath.Join(cfg.DataDir, "manifests-applied"), runner, kubectlPath, pki.AdminKubeconfig)
+		metricsMode := "ghcr.io/bsommers/k3freebsd-metrics-server:v0.7.2"
+		if st, sErr := os.Stat(filepath.Join(cfg.PayloadBinDir, "metrics-server")); sErr == nil && !st.IsDir() {
+			metricsMode = "native"
+		}
 		addonsApplied := false
 		t := time.NewTicker(2 * time.Second)
 		defer t.Stop()
 		for {
 			if !addonsApplied {
-				if _, aErr := addonRec.Apply(ctx, cfg.ClusterDNS, "ghcr.io/bsommers/k3freebsd-metrics-server:v0.7.2"); aErr == nil {
+				if _, aErr := addonRec.ApplyWithEndpoint(ctx, cfg.ClusterDNS, metricsMode, cfg.NodeIP); aErr == nil {
 					addonsApplied = true
 				}
 			}

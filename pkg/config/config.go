@@ -1,11 +1,13 @@
 package config
 
 import (
+	"context"
 	"net/netip"
 	"os"
 	"strings"
 
 	"github.com/bsommers/k3freebsd/pkg/contracts"
+	"github.com/bsommers/k3freebsd/pkg/execseam"
 )
 
 type ServerConfig struct {
@@ -15,6 +17,7 @@ type ServerConfig struct {
 	BindAddress    string
 	NodeName       string
 	NodeIP         string
+	ExtInterface   string
 	APIServerPort  int
 	KinePort       int
 	KubeletPort    int
@@ -103,4 +106,41 @@ func (c ServerConfig) Validate() error {
 		return contracts.NewError(contracts.ErrInvalidSpec, "storage-driver must be auto, zfs, or ufs", nil)
 	}
 	return nil
+}
+
+// ResolveNetworkDefaults auto-detects ExtInterface from the default route and NodeIP
+// from that interface when NodeIP is empty or loopback, via execseam.Runner.
+func ResolveNetworkDefaults(ctx context.Context, runner execseam.Runner, cfg *ServerConfig) {
+	if cfg == nil || runner == nil {
+		return
+	}
+	if strings.TrimSpace(cfg.ExtInterface) == "" {
+		if res, err := runner.Run(ctx, execseam.Spec{Name: "route", Args: []string{"-n", "get", "default"}}); err == nil {
+			for _, line := range strings.Split(res.Stdout, "\n") {
+				line = strings.TrimSpace(line)
+				if strings.HasPrefix(line, "interface:") {
+					ifname := strings.TrimSpace(strings.TrimPrefix(line, "interface:"))
+					if ifname != "" {
+						cfg.ExtInterface = ifname
+						break
+					}
+				}
+			}
+		}
+	}
+	if (strings.TrimSpace(cfg.NodeIP) == "" || cfg.NodeIP == "127.0.0.1") && cfg.ExtInterface != "" {
+		if res, err := runner.Run(ctx, execseam.Spec{Name: "ifconfig", Args: []string{cfg.ExtInterface, "inet"}}); err == nil {
+			for _, line := range strings.Split(res.Stdout, "\n") {
+				fields := strings.Fields(line)
+				for i := 0; i+1 < len(fields); i++ {
+					if fields[i] == "inet" {
+						if addr, perr := netip.ParseAddr(fields[i+1]); perr == nil && addr.Is4() && !addr.IsLoopback() {
+							cfg.NodeIP = addr.String()
+							return
+						}
+					}
+				}
+			}
+		}
+	}
 }

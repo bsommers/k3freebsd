@@ -40,20 +40,23 @@ func TestEnsureRootAnchorBlockHandlesEmptyPfConf(t *testing.T) {
 }
 
 func TestRenderBaseRulesContainsHairpinHostVipAndEgressNat(t *testing.T) {
-	rules := pf.RenderBaseRules(
+	rules := pf.RenderBaseRulesWithNodeIP(
 		"vtnet0",
 		"k3fbsd0",
 		"k3lo0",
+		netip.MustParseAddr("10.0.2.15"),
 		netip.MustParsePrefix("10.42.0.0/24"),
 		netip.MustParsePrefix("10.42.0.0/16"),
 		netip.MustParsePrefix("10.43.0.0/16"),
 	)
 	for _, expected := range []string{
 		"nat on k3fbsd0 inet from 10.42.0.0/24 to 10.42.0.0/24 -> (k3fbsd0)",
-		"nat on k3fbsd0 inet from (k3lo0) to 10.42.0.0/16 -> (k3fbsd0)",
-		"nat on vtnet0 inet from 10.42.0.0/24 to ! { 10.42.0.0/16, 10.43.0.0/16 } -> (vtnet0)",
-		"pass quick on k3lo0 inet all keep state",
-		"pass on k3fbsd0 inet all keep state",
+		"no nat on vtnet0 inet from 10.42.0.0/24 to 10.42.0.0/16",
+		"no nat on vtnet0 inet from 10.42.0.0/24 to 10.43.0.0/16",
+		"nat on vtnet0 inet from 10.42.0.0/24 to any -> (vtnet0)",
+		"pass quick on k3lo0 inet all no state",
+		"pass in quick on k3fbsd0 route-to (lo0 127.0.0.1) inet proto tcp from 10.42.0.0/24 to { (k3lo0), 10.0.2.15 } flags A/A no state",
+		"pass on k3fbsd0 inet all no state",
 	} {
 		if !strings.Contains(rules, expected) {
 			t.Fatalf("missing %q in:\n%s", expected, rules)
@@ -100,13 +103,13 @@ func TestRenderServiceRulesEmitsPureRdrWithoutPassAndSkipsEmptyEndpoints(t *test
 	if strings.Contains(rules, "rdr pass") {
 		t.Fatalf("must NOT emit 'rdr pass' (breaks NetworkPolicy per ADR-02):\n%s", rules)
 	}
-	if !strings.Contains(rules, "rdr inet proto tcp from any to 10.43.0.25 port 80 -> { 10.42.0.10, 10.42.0.11 } round-robin sticky-address port 8080") {
+	if !strings.Contains(rules, "rdr inet proto tcp from any to 10.43.0.25 port 80 -> { 10.42.0.10, 10.42.0.11 } port 8080 round-robin sticky-address") {
 		t.Fatalf("missing ClusterIP rdr:\n%s", rules)
 	}
-	if !strings.Contains(rules, "rdr inet proto tcp from any to 192.168.122.50 port 30080 -> { 10.42.0.10, 10.42.0.11 } round-robin sticky-address port 8080") {
+	if !strings.Contains(rules, "rdr inet proto tcp from any to 192.168.122.50 port 30080 -> { 10.42.0.10, 10.42.0.11 } port 8080 round-robin sticky-address") {
 		t.Fatalf("missing NodePort rdr:\n%s", rules)
 	}
-	if !strings.Contains(rules, "rdr inet proto udp from any to 10.43.0.10 port 53 -> { 10.42.0.12 } round-robin port 5353") {
+	if !strings.Contains(rules, "rdr inet proto udp from any to 10.43.0.10 port 53 -> { 10.42.0.12 } port 5353 round-robin") {
 		t.Fatalf("missing UDP ClusterIP rdr:\n%s", rules)
 	}
 	if strings.Contains(rules, "10.43.0.99") {

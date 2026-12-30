@@ -110,6 +110,7 @@ func runServer(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	fs.StringVar(&cfg.BindAddress, "bind-address", cfg.BindAddress, "API server bind address")
 	fs.StringVar(&cfg.NodeName, "node-name", cfg.NodeName, "Kubernetes node name")
 	fs.StringVar(&cfg.NodeIP, "node-ip", cfg.NodeIP, "Node IPv4 address")
+	fs.StringVar(&cfg.ExtInterface, "ext-interface", cfg.ExtInterface, "External egress interface (auto-detected if empty)")
 	fs.IntVar(&cfg.APIServerPort, "apiserver-port", cfg.APIServerPort, "API server HTTPS port")
 	fs.IntVar(&cfg.KinePort, "kine-port", cfg.KinePort, "kine listen port")
 	fs.IntVar(&cfg.KubeletPort, "kubelet-port", cfg.KubeletPort, "Virtual-Kubelet HTTPS port")
@@ -123,6 +124,7 @@ func runServer(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	config.ResolveNetworkDefaults(ctx, execseam.NewOSRunner(), &cfg)
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
@@ -155,11 +157,17 @@ func runServer(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	}
 	manifestDir := filepath.Join(cfg.DataDir, "manifests")
 	rec := addons.NewReconciler(manifestDir, nil, "", "")
-	if _, err := rec.Apply(ctx, cfg.ClusterDNS, "ghcr.io/bsommers/k3freebsd-metrics-server:v0.7.2"); err != nil {
+	specs := executor.BuildControlPlaneSpecs(cfg, pki)
+	metricsMode := "ghcr.io/bsommers/k3freebsd-metrics-server:v0.7.2"
+	if msSpec, ok := executor.BuildMetricsServerSpec(cfg, pki); ok {
+		specs = append(specs, msSpec)
+		metricsMode = "native"
+	}
+	if _, err := rec.ApplyWithEndpoint(ctx, cfg.ClusterDNS, metricsMode, cfg.NodeIP); err != nil {
 		return err
 	}
 
-	sup := executor.NewSupervisor(cfg.DataDir, executor.BuildControlPlaneSpecs(cfg, pki))
+	sup := executor.NewSupervisor(cfg.DataDir, specs)
 	if err := sup.Start(ctx); err != nil {
 		return err
 	}

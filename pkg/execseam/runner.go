@@ -14,11 +14,13 @@ import (
 var ErrUnexpectedCommand = errors.New("execseam: unexpected command")
 
 type Spec struct {
-	Name  string
-	Args  []string
-	Env   []string
-	Dir   string
-	Stdin io.Reader
+	Name   string
+	Args   []string
+	Env    []string
+	Dir    string
+	Stdin  io.Reader
+	Stdout io.Writer
+	Stderr io.Writer
 }
 
 type Result struct {
@@ -49,8 +51,16 @@ func (r *OSRunner) Run(ctx context.Context, spec Spec) (Result, error) {
 	cmd.Dir = spec.Dir
 	cmd.Stdin = spec.Stdin
 	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	if spec.Stdout != nil {
+		cmd.Stdout = spec.Stdout
+	} else {
+		cmd.Stdout = &stdout
+	}
+	if spec.Stderr != nil {
+		cmd.Stderr = spec.Stderr
+	} else {
+		cmd.Stderr = &stderr
+	}
 	err := cmd.Run()
 	code := 0
 	if err != nil {
@@ -132,10 +142,24 @@ func (f *FakeRunner) Run(ctx context.Context, spec Spec) (Result, error) {
 	f.mu.Unlock()
 
 	if ok {
-		return fn(ctx, call)
+		res, err := fn(ctx, call)
+		if spec.Stdout != nil && res.Stdout != "" {
+			_, _ = io.WriteString(spec.Stdout, res.Stdout)
+		}
+		if spec.Stderr != nil && res.Stderr != "" {
+			_, _ = io.WriteString(spec.Stderr, res.Stderr)
+		}
+		return res, err
 	}
 	if fb != nil {
-		return fb(ctx, call)
+		res, err := fb(ctx, call)
+		if spec.Stdout != nil && res.Stdout != "" {
+			_, _ = io.WriteString(spec.Stdout, res.Stdout)
+		}
+		if spec.Stderr != nil && res.Stderr != "" {
+			_, _ = io.WriteString(spec.Stderr, res.Stderr)
+		}
+		return res, err
 	}
 	return Result{ExitCode: 127}, fmt.Errorf("%w: %s %s", ErrUnexpectedCommand, spec.Name, strings.Join(spec.Args, " "))
 }

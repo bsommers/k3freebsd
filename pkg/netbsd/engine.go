@@ -84,8 +84,8 @@ func (e *Engine) Preflight(ctx context.Context) error {
 			return contracts.NewError(contracts.ErrNetworkSetup, "pfctl reload root pf.conf failed", err)
 		}
 	}
-	baseRules := pf.RenderBaseRules(e.cfg.ExtInterface, e.cfg.BridgeName, e.cfg.LoopbackClone,
-		e.cfg.NodePodCIDR, e.cfg.ClusterPodCIDR, e.cfg.ServiceCIDR)
+	baseRules := pf.RenderBaseRulesWithNodeIP(e.cfg.ExtInterface, e.cfg.BridgeName, e.cfg.LoopbackClone,
+		e.cfg.NodeIP, e.cfg.NodePodCIDR, e.cfg.ClusterPodCIDR, e.cfg.ServiceCIDR)
 	return e.loadAnchor(ctx, "k3freebsd/base", baseRules)
 }
 

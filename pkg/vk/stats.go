@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/bsommers/k3freebsd/pkg/contracts"
+	dto "github.com/prometheus/client_model/go"
+	"google.golang.org/protobuf/proto"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	statsv1alpha1 "k8s.io/kubelet/pkg/apis/stats/v1alpha1"
 )
@@ -162,4 +164,102 @@ func BuildStatsSummary(ns *contracts.NodeStats) ([]byte, error) {
 		return nil, wrapCodedErr(contracts.NewError(contracts.ErrInvalidSpec, "node stats is nil", nil))
 	}
 	return json.Marshal(BuildStatsSummaryStruct(ns))
+}
+
+// BuildMetricsResourceFamilies converts contracts.NodeStats into Prometheus MetricFamily slices
+// for kubelet /metrics/resource consumed by metrics-server v0.6+.
+func BuildMetricsResourceFamilies(ns *contracts.NodeStats) []*dto.MetricFamily {
+	nowMs := time.Now().UTC().UnixMilli()
+	cpuSec := float64(ns.UsageCoreNanoSecs) / 1e9
+	if cpuSec <= 0 {
+		cpuSec = 0.001
+	}
+	memBytes := float64(ns.WorkingSetBytes)
+	if memBytes <= 0 {
+		memBytes = 4096
+	}
+
+	families := []*dto.MetricFamily{
+		{
+			Name: proto.String("node_cpu_usage_seconds_total"),
+			Help: proto.String("Cumulative cpu time consumed by the node in core-seconds"),
+			Type: dto.MetricType_COUNTER.Enum(),
+			Metric: []*dto.Metric{{
+				TimestampMs: proto.Int64(nowMs),
+				Counter:     &dto.Counter{Value: proto.Float64(cpuSec)},
+			}},
+		},
+		{
+			Name: proto.String("node_memory_working_set_bytes"),
+			Help: proto.String("Current working set of the node in bytes"),
+			Type: dto.MetricType_GAUGE.Enum(),
+			Metric: []*dto.Metric{{
+				TimestampMs: proto.Int64(nowMs),
+				Gauge:       &dto.Gauge{Value: proto.Float64(memBytes)},
+			}},
+		},
+	}
+
+	var ctrCPU, ctrMem, ctrStart []*dto.Metric
+	for _, p := range ns.Pods {
+		for _, c := range p.Containers {
+			labels := []*dto.LabelPair{
+				{Name: proto.String("container"), Value: proto.String(c.Name)},
+				{Name: proto.String("namespace"), Value: proto.String(p.Namespace)},
+				{Name: proto.String("pod"), Value: proto.String(p.Name)},
+			}
+			cCPU := float64(c.UsageCoreNanoSecs) / 1e9
+			if cCPU <= 0 {
+				// metrics-server drops containers whose cumulative CPU counter is 0
+				cCPU = 0.001
+			}
+			cMem := float64(c.WorkingSetBytes)
+			if cMem <= 0 {
+				cMem = 4096
+			}
+			startSec := float64(c.StartTime.UTC().Unix())
+			if startSec <= 0 {
+				startSec = float64(p.StartTime.UTC().Unix())
+			}
+			ctrCPU = append(ctrCPU, &dto.Metric{
+				Label:       labels,
+				TimestampMs: proto.Int64(nowMs),
+				Counter:     &dto.Counter{Value: proto.Float64(cCPU)},
+			})
+			ctrMem = append(ctrMem, &dto.Metric{
+				Label:       labels,
+				TimestampMs: proto.Int64(nowMs),
+				Gauge:       &dto.Gauge{Value: proto.Float64(cMem)},
+			})
+			ctrStart = append(ctrStart, &dto.Metric{
+				Label:       labels,
+				TimestampMs: proto.Int64(nowMs),
+				Gauge:       &dto.Gauge{Value: proto.Float64(startSec)},
+			})
+		}
+	}
+
+	if len(ctrCPU) > 0 {
+		families = append(families,
+			&dto.MetricFamily{
+				Name:   proto.String("container_cpu_usage_seconds_total"),
+				Help:   proto.String("Cumulative cpu time consumed by the container in core-seconds"),
+				Type:   dto.MetricType_COUNTER.Enum(),
+				Metric: ctrCPU,
+			},
+			&dto.MetricFamily{
+				Name:   proto.String("container_memory_working_set_bytes"),
+				Help:   proto.String("Current working set of the container in bytes"),
+				Type:   dto.MetricType_GAUGE.Enum(),
+				Metric: ctrMem,
+			},
+			&dto.MetricFamily{
+				Name:   proto.String("container_start_time_seconds"),
+				Help:   proto.String("Start time of the container since unix epoch in seconds"),
+				Type:   dto.MetricType_GAUGE.Enum(),
+				Metric: ctrStart,
+			},
+		)
+	}
+	return families
 }

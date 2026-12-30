@@ -122,6 +122,7 @@ type Controller struct {
 	vm               contracts.VolumeManager
 	nodeName         string
 	storageClassName string
+	skipEnsureSC     bool
 }
 
 // NewController constructs a dynamic ZFS local PVC provisioner controller.
@@ -132,6 +133,12 @@ func NewController(client kubernetes.Interface, vm contracts.VolumeManager, node
 		nodeName:         nodeName,
 		storageClassName: DefaultStorageClassName,
 	}
+}
+
+// WithSkipEnsureStorageClass disables creating the StorageClass in Run when bootstrap addons manage it.
+func (c *Controller) WithSkipEnsureStorageClass() *Controller {
+	c.skipEnsureSC = true
+	return c
 }
 
 // EnsureStorageClass idempotently creates the default zfs-local StorageClass.
@@ -174,10 +181,14 @@ func (c *Controller) ReconcileOnce(ctx context.Context) error {
 	}
 
 	managedClasses := map[string]bool{c.storageClassName: true}
+	waitForConsumer := map[string]bool{}
 	if scList, err := c.client.StorageV1().StorageClasses().List(ctx, metav1.ListOptions{}); err == nil {
 		for _, sc := range scList.Items {
 			if sc.Provisioner == ProvisionerName {
 				managedClasses[sc.Name] = true
+				if sc.VolumeBindingMode != nil && *sc.VolumeBindingMode == storagev1.VolumeBindingWaitForFirstConsumer {
+					waitForConsumer[sc.Name] = true
+				}
 			}
 		}
 	}
@@ -198,6 +209,12 @@ func (c *Controller) ReconcileOnce(ctx context.Context) error {
 		if !managedClasses[scName] && pvc.Annotations["volume.beta.kubernetes.io/storage-provisioner"] != ProvisionerName &&
 			pvc.Annotations["volume.kubernetes.io/storage-provisioner"] != ProvisionerName {
 			continue
+		}
+		if waitForConsumer[scName] {
+			selectedNode := pvc.Annotations["volume.kubernetes.io/selected-node"]
+			if selectedNode != c.nodeName {
+				continue
+			}
 		}
 		if err := c.provisionAndBind(ctx, pvc); err != nil {
 			return err
@@ -264,8 +281,10 @@ func (c *Controller) Run(ctx context.Context, interval time.Duration) error {
 	if interval <= 0 {
 		interval = 2 * time.Second
 	}
-	if err := c.EnsureStorageClass(ctx); err != nil {
-		return err
+	if !c.skipEnsureSC {
+		if err := c.EnsureStorageClass(ctx); err != nil {
+			return err
+		}
 	}
 	if err := c.ReconcileOnce(ctx); err != nil {
 		return err

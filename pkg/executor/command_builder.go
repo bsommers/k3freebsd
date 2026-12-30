@@ -2,6 +2,7 @@ package executor
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"github.com/bsommers/k3freebsd/pkg/certs"
@@ -71,6 +72,7 @@ func BuildControlPlaneSpecs(cfg config.ServerConfig, pki *certs.BundlePaths) []C
 				"--authorization-kubeconfig=" + pki.ControllerKubeconfig,
 				"--bind-address=127.0.0.1",
 				"--secure-port=10257",
+				"--authentication-tolerate-lookup-failure=true",
 				"--leader-elect=false",
 				"--use-service-account-credentials=true",
 				"--service-account-private-key-file=" + pki.ServiceAccountKey,
@@ -97,4 +99,37 @@ func BuildControlPlaneSpecs(cfg config.ServerConfig, pki *certs.BundlePaths) []C
 			ReadyTCPAddr: "127.0.0.1:10259",
 		},
 	}
+}
+
+// BuildMetricsServerSpec returns a supervised native metrics-server ComponentSpec
+// when the metrics-server binary exists in cfg.PayloadBinDir.
+func BuildMetricsServerSpec(cfg config.ServerConfig, pki *certs.BundlePaths) (ComponentSpec, bool) {
+	bin := filepath.Join(cfg.PayloadBinDir, "metrics-server")
+	st, err := os.Stat(bin)
+	if err != nil || st.IsDir() {
+		return ComponentSpec{}, false
+	}
+	return ComponentSpec{
+		Name:   "metrics-server",
+		Binary: bin,
+		Args: []string{
+			"--kubeconfig=" + pki.AdminKubeconfig,
+			"--authentication-kubeconfig=" + pki.AdminKubeconfig,
+			"--authorization-kubeconfig=" + pki.AdminKubeconfig,
+			"--authentication-tolerate-lookup-failure=true",
+			"--requestheader-client-ca-file=" + pki.RequestHeaderCACert,
+			"--requestheader-allowed-names=front-proxy-client",
+			"--requestheader-extra-headers-prefix=X-Remote-Extra-",
+			"--requestheader-group-headers=X-Remote-Group",
+			"--requestheader-username-headers=X-Remote-User",
+			"--cert-dir=" + filepath.Join(cfg.DataDir, "metrics-server-certs"),
+			"--bind-address=0.0.0.0",
+			"--secure-port=10251",
+			"--kubelet-preferred-address-types=InternalIP,Hostname",
+			"--kubelet-use-node-status-port",
+			"--kubelet-insecure-tls",
+			"--metric-resolution=15s",
+		},
+		ReadyTCPAddr: "127.0.0.1:10251",
+	}, true
 }
