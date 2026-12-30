@@ -58,12 +58,13 @@ func TestCLIHookNetSetup(t *testing.T) {
 	}
 
 	var gotTarget, gotJID string
+	prevHook := DefaultNetSetupHook
 	DefaultNetSetupHook = func(_ context.Context, targetID, jailID string, _ ociHookState) error {
 		gotTarget = targetID
 		gotJID = jailID
 		return nil
 	}
-	defer func() { DefaultNetSetupHook = nil }()
+	defer func() { DefaultNetSetupHook = prevHook }()
 
 	stateJSON := `{"ociVersion":"1.1.0","id":"pod-1-ctr","status":"created","pid":4242,"annotations":{"org.freebsd.jail.jid":"17","io.kubernetes.pod.uid":"uid-abc"}}`
 	if code := runCLI(context.Background(), []string{"hook", "net-setup"}, strings.NewReader(stateJSON), &out, &errBuf, nil); code != 0 {
@@ -116,11 +117,12 @@ func TestCLIServerLifecycleStatusAndDualLock(t *testing.T) {
 	}
 
 	startedNode := make(chan struct{})
+	prevStarter := DefaultNodeStarter
 	DefaultNodeStarter = func(_ context.Context, _ config.ServerConfig, _ *certs.BundlePaths) error {
 		close(startedNode)
 		return nil
 	}
-	defer func() { DefaultNodeStarter = nil }()
+	defer func() { DefaultNodeStarter = prevStarter }()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

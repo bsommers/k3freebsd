@@ -21,13 +21,16 @@ import (
 	"github.com/bsommers/k3freebsd/pkg/doctor"
 	"github.com/bsommers/k3freebsd/pkg/execseam"
 	"github.com/bsommers/k3freebsd/pkg/executor"
+	"github.com/bsommers/k3freebsd/pkg/wiring"
 )
 
 // DefaultNodeStarter is bound by pkg/wiring in M1 integration so Track A compiles standalone.
-var DefaultNodeStarter func(ctx context.Context, cfg config.ServerConfig, pki *certs.BundlePaths) error
+var DefaultNodeStarter func(ctx context.Context, cfg config.ServerConfig, pki *certs.BundlePaths) error = wiring.StartAlphaNodeStack
 
 // DefaultNetSetupHook is bound by runtime/network wiring to attach VNET interfaces during ocijail createRuntime.
-var DefaultNetSetupHook func(ctx context.Context, containerID string, jailID string, state ociHookState) error
+var DefaultNetSetupHook func(ctx context.Context, containerID string, jailID string, state ociHookState) error = func(ctx context.Context, targetID, jailID string, _ ociHookState) error {
+	return wiring.RunNetSetupHook(ctx, config.DefaultServerConfig(), execseam.NewOSRunner(), targetID, jailID)
+}
 
 type ociHookState struct {
 	OCIVersion  string            `json:"ociVersion"`
